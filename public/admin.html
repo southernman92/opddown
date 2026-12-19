@@ -9,24 +9,21 @@
 </head>
 <body>
   <header class="top">
-    <svg class="top-waves" viewBox="0 0 1440 120" preserveAspectRatio="none" aria-hidden="true">
-      <path d="M0 70 C 240 20, 480 120, 720 70 S 1200 20, 1440 70 V120 H0 Z" fill="rgba(255,255,255,0.07)"/>
-      <path d="M0 90 C 260 50, 520 130, 780 90 S 1240 50, 1440 95 V120 H0 Z" fill="rgba(255,255,255,0.06)"/>
-    </svg>
-    <img class="top-scene" src="/img/trang-scene.svg" alt="" aria-hidden="true">
-    <a class="brand" href="/" title="Trang Progress Together">
-      <img src="/img/logo-trang.png" alt="Trang Progress Together" width="64" height="67">
+    <a class="banner" href="/" style="background-image:url('/img/banner-blur.webp')">
+      <img src="/img/banner.webp" srcset="/img/banner-1086.webp 1086w, /img/banner.webp 2172w" sizes="(max-width: 1100px) 100vw, 1100px"
+        width="2172" height="724" alt="ระบบติดตามระยะเวลารอคอยผู้ป่วยนอก (OPD Service Time) โรงพยาบาลสังกัดกระทรวงสาธารณสุข จังหวัดตรัง เป้าหมาย OPD ไม่เกิน 120 นาที" fetchpriority="high">
     </a>
-    <div class="titles">
-      <div class="tag">สาธารณสุขจังหวัดตรัง · <span>Trang Progress Together</span></div>
-      <h1>จัดการโรงพยาบาลและ API Key</h1>
-      <div class="sub">สำหรับผู้ดูแลระบบ สำนักงานสาธารณสุขจังหวัดตรัง</div>
-    </div>
-    <nav>
+    <div class="navbar">
+      <div class="titles">
+        <h1>จัดการโรงพยาบาลและ API Key</h1>
+        <div class="sub">สำหรับผู้ดูแลระบบ สำนักงานสาธารณสุขจังหวัดตรัง</div>
+      </div>
+      <nav>
       <a href="/">Dashboard</a>
       <a href="/admin.html" class="active">จัดการโรงพยาบาล</a>
       <a href="/api-docs.html">คู่มือ API</a>
     </nav>
+    </div>
   </header>
   <main>
     <section class="card" id="loginCard" style="max-width:420px">
