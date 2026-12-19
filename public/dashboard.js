@@ -3,7 +3,7 @@
 (function () {
   const form = document.getElementById('filters');
   const charts = {};
-  const C = { good: '#16a34a', warn: '#d97706', bad: '#dc2626', brand: '#0b6e4f', brand2: '#10916a', blue: '#2563eb', gray: '#94a3b8' };
+  const C = { good: '#16a34a', warn: '#d97706', bad: '#dc2626', brand: '#5b21b6', brand2: '#7c3aed', blue: '#2563eb', gray: '#94a3b8' };
   Chart.defaults.font.family = getComputedStyle(document.documentElement).fontFamily;
   Chart.defaults.font.size = 12.5;
   Chart.defaults.maintainAspectRatio = false;
@@ -100,7 +100,7 @@
       data: {
         labels: hours.map((h) => `${String(h.hour).padStart(2, '0')}:00`),
         datasets: [
-          { type: 'bar', label: 'จำนวน visit', data: hours.map((h) => h.visits), backgroundColor: '#a7f3d0', yAxisID: 'y', order: 2 },
+          { type: 'bar', label: 'จำนวน visit', data: hours.map((h) => h.visits), backgroundColor: '#ddd6fe', yAxisID: 'y', order: 2 },
           { type: 'line', label: 'เวลาเฉลี่ย (นาที)', data: hours.map((h) => h.avg), borderColor: C.brand, backgroundColor: C.brand, yAxisID: 'y1', order: 1, spanGaps: true, tension: 0.25 },
         ],
       },
