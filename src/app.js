@@ -1,0 +1,193 @@
+'use strict';
+const path = require('path');
+const express = require('express');
+const { openDb } = require('./db');
+const auth = require('./auth');
+const { makeStore } = require('./service');
+const { makeDashboard } = require('./dashboard');
+const ref = require('./reference');
+
+function createApp(opts = {}) {
+  const db = opts.db || openDb(opts.dbFile);
+  const jwtSecret = opts.jwtSecret || auth.loadJwtSecret();
+  const adminPassword = opts.adminPassword ?? process.env.ADMIN_PASSWORD ?? '';
+  const requireDashLogin = String(opts.dashboardRequireLogin ?? process.env.DASHBOARD_REQUIRE_LOGIN ?? '0') === '1';
+  const bodyLimit = opts.bodyLimit || process.env.BODY_LIMIT || '6mb'; // เอกสารกำหนด data ไม่ควรเกิน 5 MiB
+  const store = makeStore(db);
+  const dash = makeDashboard(db);
+
+  const app = express();
+  app.set('trust proxy', process.env.TRUST_PROXY || 'loopback');
+  app.disable('x-powered-by');
+
+  // body-parser รองรับ Content-Encoding: gzip / deflate โดยอัตโนมัติ (inflate)
+  const json = express.json({ limit: bodyLimit, inflate: true, type: ['application/json', 'application/*+json', 'text/plain'] });
+
+  const fail = (res, status, message) => res.status(status).json({ status, message });
+  const clientIp = (req) => (req.ip || '').replace(/^::ffff:/, '');
+
+  const isRevoked = db.prepare('SELECT 1 FROM revoked_token WHERE jti = ?');
+  const revoke = db.prepare('INSERT OR IGNORE INTO revoked_token (jti, expires_at) VALUES (?, ?)');
+  const purgeRevoked = db.prepare('DELETE FROM revoked_token WHERE expires_at < ?');
+
+  function requireToken(role) {
+    return (req, res, next) => {
+      const tok = auth.bearer(req);
+      if (!tok) return fail(res, 401, 'ไม่พบ Authorization: Bearer token');
+      const body = auth.verifyToken(tok, jwtSecret);
+      if (!body || isRevoked.get(body.jti)) return fail(res, 401, 'token ไม่ถูกต้องหรือหมดอายุ');
+      if (role && body.role !== role) return fail(res, 403, 'ไม่มีสิทธิ์เข้าถึง');
+      req.auth = body;
+      next();
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // MOPH HIS Connect compatible API  (Production: https://nrefer.moph.go.th/api/his)
+  // ---------------------------------------------------------------------------
+  const his = express.Router();
+  const getHosp = db.prepare('SELECT * FROM hospital WHERE api_key = ? AND isactive = 1');
+
+  his.get('/login/api-key', (req, res) => {
+    const apiKey = req.get('api_key') || req.get('api-key') || req.get('x-api-key');
+    const secretKey = req.get('secret_key') || req.get('secret-key') || req.get('x-secret-key');
+    if (!apiKey || !secretKey) return fail(res, 400, 'ต้องระบุ headers api_key และ secret_key');
+    const h = getHosp.get(apiKey);
+    if (!h || !auth.checkSecret(secretKey, h.secret_hash, h.secret_salt)) return fail(res, 401, 'api_key หรือ secret_key ไม่ถูกต้อง');
+    const { token, exp } = auth.signToken({ role: 'hospital', hospcode: h.hospcode }, jwtSecret);
+    res.json({ status: 200, token, hospcode: h.hospcode, expire: new Date(exp * 1000).toISOString() });
+  });
+
+  his.get('/login/token-expire', requireToken(), (req, res) => {
+    revoke.run(req.auth.jti, req.auth.exp);
+    purgeRevoked.run(Math.floor(Date.now() / 1000));
+    res.json({ status: 200, message: 'token expired' });
+  });
+
+  const extractData = (body) => {
+    if (Array.isArray(body)) return body;
+    if (body && Array.isArray(body.data)) return body.data;
+    if (body && typeof body.data === 'string') {
+      try {
+        const d = JSON.parse(body.data);
+        if (Array.isArray(d)) return d;
+      } catch {
+        /* ignore */
+      }
+    }
+    return null;
+  };
+
+  his.post('/service-time/save-service-time', requireToken('hospital'), json, (req, res) => {
+    const data = extractData(req.body);
+    if (!data) return fail(res, 400, 'ต้องส่ง data เป็น array ของ opd_visit');
+    if (data.length > 20000) return fail(res, 413, 'จำนวน visit ต่อครั้งมากเกินไป (สูงสุด 20,000)');
+    const rows = store.saveServiceTime(data, req.auth.hospcode, clientIp(req));
+    res.json({ status: 200, hospcode: req.auth.hospcode, result: { rows } });
+  });
+
+  his.post('/service-time/get-service-time', requireToken('hospital'), json, (req, res) => {
+    const q = { ...req.query, ...(req.body || {}) };
+    if (!q.vn && !q.date_start) return fail(res, 400, 'ต้องระบุ date_start (และ date_end) หรือ vn');
+    const data = store.getServiceTime(req.auth.hospcode, q);
+    res.json({ status: 200, hospcode: req.auth.hospcode, result: { count: data.length, rows: data } });
+  });
+
+  his.post('/service-time/save-clinic', requireToken('hospital'), json, (req, res) => {
+    const data = extractData(req.body);
+    if (!data) return fail(res, 400, 'ต้องส่ง data เป็น array ของ lib_opd_clinic');
+    const rows = store.saveClinics(data, req.auth.hospcode);
+    res.json({ status: 200, hospcode: req.auth.hospcode, result: { rows } });
+  });
+
+  his.get('/reference', (req, res) => {
+    const { INVESTIGATION_STAGES, CONSULT_STAGES, ...tables } = ref;
+    res.json({ status: 200, result: tables });
+  });
+
+  app.use('/api/his', his);
+
+  // ---------------------------------------------------------------------------
+  // Admin & Dashboard API
+  // ---------------------------------------------------------------------------
+  const api = express.Router();
+  api.use(json);
+
+  api.post('/admin/login', (req, res) => {
+    const pw = req.body && req.body.password;
+    if (!adminPassword) return fail(res, 503, 'ยังไม่ได้ตั้งค่า ADMIN_PASSWORD บนเซิร์ฟเวอร์');
+    const a = Buffer.from(String(pw || ''));
+    const b = Buffer.from(adminPassword);
+    if (a.length !== b.length || !require('crypto').timingSafeEqual(a, b)) return fail(res, 401, 'รหัสผ่านไม่ถูกต้อง');
+    const { token, exp } = auth.signToken({ role: 'admin' }, jwtSecret);
+    res.json({ status: 200, token, expire: new Date(exp * 1000).toISOString() });
+  });
+
+  const admin = requireToken('admin');
+  const dashGuard = requireDashLogin ? admin : (req, res, next) => next();
+
+  api.get('/admin/hospitals', admin, (req, res) => {
+    res.json({ status: 200, result: dash.dataStatus().map((h) => ({ ...h, has_key: !!db.prepare('SELECT api_key FROM hospital WHERE hospcode=?').get(h.hospcode).api_key })) });
+  });
+
+  const upsertHosp = db.prepare(`INSERT INTO hospital (hospcode, hospname, district, isactive) VALUES (@hospcode, @hospname, @district, @isactive)
+    ON CONFLICT(hospcode) DO UPDATE SET hospname=excluded.hospname, district=excluded.district, isactive=excluded.isactive, lastupdate=CURRENT_TIMESTAMP`);
+
+  api.post('/admin/hospitals', admin, (req, res) => {
+    const b = req.body || {};
+    const hospcode = String(b.hospcode || '').trim();
+    const hospname = String(b.hospname || '').trim();
+    if (!/^[0-9A-Za-z]{5,9}$/.test(hospcode)) return fail(res, 400, 'hospcode ต้องเป็นรหัส 5-9 หลัก');
+    if (!hospname) return fail(res, 400, 'ต้องระบุชื่อโรงพยาบาล');
+    upsertHosp.run({ hospcode, hospname, district: b.district ? String(b.district).trim() : null, isactive: String(b.isactive ?? '1') === '0' ? 0 : 1 });
+    res.json({ status: 200, hospcode });
+  });
+
+  api.post('/admin/hospitals/:hospcode/credentials', admin, (req, res) => {
+    const h = db.prepare('SELECT hospcode FROM hospital WHERE hospcode = ?').get(req.params.hospcode);
+    if (!h) return fail(res, 404, 'ไม่พบโรงพยาบาล');
+    const cred = auth.generateCredentials();
+    const { hash, salt } = auth.hashSecret(cred.secret_key);
+    db.prepare('UPDATE hospital SET api_key=?, secret_hash=?, secret_salt=?, lastupdate=CURRENT_TIMESTAMP WHERE hospcode=?').run(cred.api_key, hash, salt, h.hospcode);
+    res.json({ status: 200, hospcode: h.hospcode, ...cred, message: 'เก็บ secret_key ไว้อย่างปลอดภัย ระบบจะไม่แสดงซ้ำ' });
+  });
+
+  api.get('/dashboard/summary', dashGuard, (req, res) => res.json({ status: 200, result: dash.summary(req.query) }));
+  api.get('/dashboard/visit/:visitId', dashGuard, (req, res) => {
+    const v = dash.visitDetail(req.params.visitId);
+    if (!v) return fail(res, 404, 'ไม่พบ visit');
+    res.json({ status: 200, result: v });
+  });
+  api.get('/dashboard/hospitals', dashGuard, (req, res) => {
+    res.json({ status: 200, result: db.prepare('SELECT hospcode, hospname, district FROM hospital WHERE isactive = 1 ORDER BY hospcode').all() });
+  });
+  api.get('/dashboard/clinics', dashGuard, (req, res) => {
+    const rows = req.query.hospcode
+      ? db.prepare('SELECT clinic_code, clinic_name, standard_code FROM lib_opd_clinic WHERE hospcode = ? AND isactive = 1 ORDER BY clinic_name').all(String(req.query.hospcode))
+      : [];
+    res.json({ status: 200, result: rows });
+  });
+  api.get('/config', (req, res) => res.json({ status: 200, result: { dashboard_require_login: requireDashLogin, target_minutes: 120 } }));
+  api.get('/health', (req, res) => res.json({ status: 200, message: 'ok' }));
+
+  app.use('/api', api);
+
+  const chartJs = path.join(path.dirname(require.resolve('chart.js')), 'chart.umd.min.js');
+  app.get('/vendor/chart.umd.min.js', (req, res) => res.sendFile(chartJs));
+  app.use(express.static(path.join(__dirname, '..', 'public')));
+
+  // error handler (JSON)
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, req, res, next) => {
+    if (err.type === 'entity.too.large') return fail(res, 413, `ขนาดข้อมูลเกิน ${bodyLimit} (แนะนำแบ่งส่ง / gzip)`);
+    if (err.type === 'entity.parse.failed') return fail(res, 400, 'JSON ไม่ถูกต้อง');
+    if (err.type === 'encoding.unsupported') return fail(res, 415, 'Content-Encoding ไม่รองรับ (รองรับ gzip, deflate)');
+    console.error(err);
+    fail(res, 500, 'เกิดข้อผิดพลาดภายในระบบ');
+  });
+
+  app.locals.db = db;
+  return app;
+}
+
+module.exports = { createApp };

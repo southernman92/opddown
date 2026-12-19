@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>คู่มือ API | OPD Service Time จังหวัดตรัง</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>คู่มือ API ส่งข้อมูลระยะเวลารอคอยผู้ป่วยนอก</h1>
+      <div class="sub">รูปแบบเดียวกับ MOPH HIS Connect (Production: https://nrefer.moph.go.th/api/his)</div>
+    </div>
+    <nav>
+      <a href="/">Dashboard</a>
+      <a href="/admin.html">จัดการโรงพยาบาล</a>
+      <a href="/api-docs.html" class="active">คู่มือ API</a>
+    </nav>
+  </header>
+  <main class="doc">
+    <section class="card">
+      <p>Base URL ของระบบจังหวัด: <code id="baseUrl">/api/his</code> — ทุก endpoint มี path เหมือน MOPH HIS Connect
+        ดังนั้นโปรแกรมส่งข้อมูลของโรงพยาบาลสามารถสลับ <code>{url}</code> ไปส่งส่วนกลางได้ทันที</p>
+
+      <h2>1. ร้องขอ Token</h2>
+      <table>
+        <tr><th>Uri</th><td><code>{url}/login/api-key</code></td></tr>
+        <tr><th>Method</th><td>GET</td></tr>
+        <tr><th>Headers</th><td><code>api_key</code>, <code>secret_key</code> (ออกให้จากหน้า "จัดการโรงพยาบาล")</td></tr>
+        <tr><th>Return</th><td>status 200, token</td></tr>
+        <tr><th>Error</th><td>status, message</td></tr>
+      </table>
+      <pre>curl -H "api_key: xxxx" -H "secret_key: yyyy" {url}/login/api-key
+{"status":200,"token":"eyJhbGciOi...","hospcode":"10736","expire":"2026-12-19T22:00:00.000Z"}</pre>
+
+      <h2>2. ขอยุติการใช้ Token</h2>
+      <table>
+        <tr><th>Uri</th><td><code>{url}/login/token-expire</code></td></tr>
+        <tr><th>Method</th><td>GET</td></tr>
+        <tr><th>Headers</th><td><code>Authorization: Bearer {token}</code></td></tr>
+        <tr><th>Return</th><td>status 200</td></tr>
+      </table>
+
+      <h2>3. บันทึกข้อมูล Service time</h2>
+      <table>
+        <tr><th>Uri</th><td><code>{url}/service-time/save-service-time</code></td></tr>
+        <tr><th>Method</th><td>POST</td></tr>
+        <tr><th>Headers</th><td><code>Authorization: Bearer {token}</code>, <code>Content-Type: application/json</code><br>
+          สามารถระบุ <code>Content-Encoding: gzip</code> กรณี zip body</td></tr>
+        <tr><th>Parameter</th><td><code>{"data": [ opd_visit + opd_visit_timestamp[] + diagnosis_opd[] ]}</code></td></tr>
+        <tr><th>Return</th><td><code>{status, hospcode, result: {rows: [{status, message, rowno, vn, visit_id}]}}</code></td></tr>
+        <tr><th>หมายเหตุ</th><td>data ไม่ควรเกิน 5 MiB (gzip ก่อนจะดีมาก) · ส่ง visit เดิมซ้ำได้ ระบบจะแทนที่ข้อมูลเดิม (upsert ด้วย visit_id = hospcode-vn)<br>
+          ไม่ต้องส่ง consult, investigation, minute_usage, minute_usage_detail, client_ip, lastupdate — ระบบคำนวณให้</td></tr>
+      </table>
+<pre>{
+  "data": [{
+    "hospcode": "10736", "vn": "691219080012", "visit_date": "2026-12-19",
+    "prescription_no": "RX0012", "triage_level": "4", "service_type": "2", "register_type": "2",
+    "clinic_code": "001", "clinic_type": "G",
+    "time_appointment": "2026-12-19 09:00:00", "time_arrival": "2026-12-19 07:40:00",
+    "time_regis": "2026-12-19 07:45:00", "time_finished": "2026-12-19 10:30:00",
+    "result_code": "1", "data_source": "HOSxP XE",
+    "opd_visit_timestamp": [
+      {"stage_code": "SCR",  "reference_type": "NURSE", "reference_code": "1234567890", "clinic_code": "001", "clinic_type": "G",
+       "time_start": "2026-12-19 07:50:00", "time_end": "2026-12-19 08:00:00"},
+      {"stage_code": "LAB",  "reference_type": "ORDNO", "reference_code": "L6912190012",
+       "time_start": "2026-12-19 08:05:00", "time_end": "2026-12-19 09:00:00"},
+      {"stage_code": "PE",   "reference_type": "DR", "reference_code": "ว.12345",
+       "time_start": "2026-12-19 09:20:00", "time_end": "2026-12-19 09:30:00"},
+      {"stage_code": "DRUG", "reference_type": "AREA", "reference_code": "RX-OPD",
+       "time_start": "2026-12-19 09:45:00", "time_end": "2026-12-19 10:25:00"}
+    ],
+    "diagnosis_opd": [{"diagtype": 1, "diagcode_type": "WHO", "diagcode": "E119"}]
+  }]
+}</pre>
+
+      <h2>4. ร้องขอข้อมูล Service time ที่เคยบันทึกไว้</h2>
+      <table>
+        <tr><th>Uri</th><td><code>{url}/service-time/get-service-time</code></td></tr>
+        <tr><th>Method</th><td>POST</td></tr>
+        <tr><th>Parameter</th><td><code>{"date_start":"2026-12-01","date_end":"2026-12-19"}</code> หรือ <code>{"vn":"..."}</code> · <code>limit</code> (≤5000), <code>offset</code></td></tr>
+      </table>
+
+      <h2>5. บันทึกข้อมูลทะเบียนห้องตรวจผู้ป่วยนอก (lib_opd_clinic)</h2>
+      <table>
+        <tr><th>Uri</th><td><code>{url}/service-time/save-clinic</code></td></tr>
+        <tr><th>Method</th><td>POST</td></tr>
+        <tr><th>Parameter</th><td><code>{"data":[{"clinic_code":"001","clinic_name":"อายุรกรรม","standard_code":"01","isactive":1}]}</code></td></tr>
+      </table>
+
+      <h2>6. Data Reference</h2>
+      <p><code>GET {url}/reference</code> — คืนค่าตาราง service_type, register_type, opd_clinic_type, triage, staging, reference_type, lib_result</p>
+      <div id="refTables"></div>
+
+      <h2>หลักการคำนวณระยะเวลา</h2>
+      <ul>
+        <li><b>minute_usage</b> = time_finished − เวลาเริ่ม · เวลาเริ่ม = time_regis ยกเว้นผู้ป่วยนัด (service_type 2) ที่มาก่อนเวลานัด จะเริ่มนับที่ time_appointment</li>
+        <li><b>minute_usage_detail</b> = เวลารวมแยก stage, เวลารับบริการจริง (union ของช่วงเวลาทุก stage) และเวลารอคอยระหว่างขั้นตอน</li>
+        <li><b>consult</b> = จำนวน stage CONS · <b>investigation</b> = จำนวน stage LAB, XRAY, PATHO, CYTO</li>
+        <li>ตัวชี้วัด OPD 120 นาทีใน Dashboard ไม่นับ ER (clinic_type E) และ Telemedicine (service_type 5) โดยค่าเริ่มต้น</li>
+      </ul>
+    </section>
+  </main>
+  <script src="/common.js"></script>
+  <script>
+    document.getElementById('baseUrl').textContent = location.origin + '/api/his';
+    apiFetch('/api/his/reference').then(({ result }) => {
+      const box = document.getElementById('refTables');
+      for (const [name, rows] of Object.entries(result)) {
+        const cols = Object.keys(rows[0]).map((k) => ({ label: k, key: k }));
+        const t = el('table');
+        renderTable(t, cols, rows);
+        box.append(el('h3', {}, name), t);
+      }
+    });
+  </script>
+</body>
+</html>

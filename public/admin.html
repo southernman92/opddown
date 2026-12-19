@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>จัดการโรงพยาบาล | OPD Service Time จังหวัดตรัง</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>จัดการโรงพยาบาลและ API Key</h1>
+      <div class="sub">สำหรับผู้ดูแลระบบ สำนักงานสาธารณสุขจังหวัดตรัง</div>
+    </div>
+    <nav>
+      <a href="/">Dashboard</a>
+      <a href="/admin.html" class="active">จัดการโรงพยาบาล</a>
+      <a href="/api-docs.html">คู่มือ API</a>
+    </nav>
+  </header>
+  <main>
+    <section class="card" id="loginCard" style="max-width:420px">
+      <h2>เข้าสู่ระบบผู้ดูแล</h2>
+      <form id="loginForm" style="display:flex;gap:8px;margin-top:10px">
+        <input type="password" name="password" placeholder="ADMIN_PASSWORD" required style="flex:1" autocomplete="current-password">
+        <button type="submit">เข้าสู่ระบบ</button>
+      </form>
+      <p class="muted" id="loginMsg"></p>
+    </section>
+
+    <div id="adminArea" hidden>
+      <section class="card" style="margin-bottom:16px">
+        <h2>เพิ่ม / แก้ไขโรงพยาบาล</h2>
+        <p class="desc">ใช้รหัสสถานพยาบาล 5 หลักตามมาตรฐาน สนย. (hospcode) — หากรหัสซ้ำจะเป็นการแก้ไขข้อมูล</p>
+        <form id="hospForm" class="filters" style="border:none;padding:0;margin:0">
+          <label>รหัสสถานพยาบาล <input name="hospcode" required pattern="[0-9A-Za-z]{5,9}" style="width:120px"></label>
+          <label>ชื่อโรงพยาบาล <input name="hospname" required style="width:300px"></label>
+          <label>อำเภอ <input name="district" style="width:160px"></label>
+          <label>สถานะ <select name="isactive"><option value="1">ใช้งาน</option><option value="0">ปิดใช้งาน</option></select></label>
+          <button type="submit">บันทึก</button>
+          <button type="button" class="ghost" id="logout">ออกจากระบบ</button>
+        </form>
+        <div id="credBox"></div>
+      </section>
+
+      <section class="card">
+        <h2>สถานะการส่งข้อมูลของโรงพยาบาล</h2>
+        <p class="desc">ติดตามว่าโรงพยาบาลใดส่งข้อมูลล่าสุดเมื่อไร · กด "สร้าง Key" เพื่อออก api_key / secret_key ให้ HIS ของโรงพยาบาล (key เดิมจะใช้ไม่ได้)</p>
+        <div class="table-wrap" style="max-height:none"><table id="tbHosp"></table></div>
+      </section>
+    </div>
+  </main>
+  <script src="/common.js"></script>
+  <script src="/admin.js"></script>
+</body>
+</html>
