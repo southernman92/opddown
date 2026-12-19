@@ -1,0 +1,118 @@
+-- =============================================================================
+-- HOSxP XE V.4  ->  OPD Service Time (MOPH HIS Connect)
+-- ใช้กับ sender/send.js  (แต่ละ query คั่นด้วยบรรทัด "-- name: <ชื่อ>")
+-- พารามิเตอร์: :vstdate (YYYY-MM-DD), :screen_dep (depcode จุดคัดกรอง ค่าเริ่มต้น 002)
+--
+-- อ้างอิง ER Diagram ตาราง HOSxP XE (v4) ในเอกสาร "การพัฒนาลดรอคอย HIS" (15 ธ.ค. 2569)
+-- ** โครงสร้าง/การใช้งานตารางแต่ละ รพ. อาจต่างกัน กรุณาตรวจสอบก่อนใช้งานจริง **
+-- =============================================================================
+
+-- name: hospcode
+SELECT hospitalcode AS hospcode FROM opdconfig LIMIT 1;
+
+-- name: clinics
+-- ทะเบียนห้องตรวจ (lib_opd_clinic) : kskdepartment + spclty.provis_code เป็น standard_code
+SELECT k.depcode AS clinic_code,
+       k.department AS clinic_name,
+       COALESCE(NULLIF(s.provis_code, ''), k.spclty, '99') AS standard_code
+FROM kskdepartment k
+LEFT JOIN spclty s ON s.spclty = k.spclty;
+
+-- name: visits
+SELECT o.vn,
+       o.vstdate AS visit_date,
+       CONCAT(o.vstdate, ' ', o.vsttime) AS time_regis,
+       o.main_dep AS clinic_code,
+       CASE WHEN er.vn IS NOT NULL THEN 'E'
+            WHEN o.visit_type = 'O' THEN 'O'
+            ELSE 'G' END AS clinic_type,
+       CASE WHEN oa.hn IS NOT NULL THEN '2' ELSE '1' END AS service_type,
+       CASE WHEN er.er_emergency_level_id BETWEEN 1 AND 5 THEN CAST(er.er_emergency_level_id AS CHAR)
+            ELSE '5' END AS triage_level,
+       CASE WHEN oa.hn IS NOT NULL THEN CONCAT(oa.nextdate, ' ', COALESCE(oa.nexttime, '08:00:00')) END AS time_appointment,
+       CASE WHEN o.an IS NOT NULL AND o.an <> '' THEN '2'
+            WHEN EXISTS (SELECT 1 FROM referout r WHERE r.vn = o.vn) THEN '3'
+            ELSE COALESCE(NULLIF(ot.export_code, ''), '1') END AS result_code,
+       er.enter_er_time AS er_enter_time
+FROM ovst o
+LEFT JOIN er_regist er ON er.vn = o.vn
+LEFT JOIN ovstost ot ON ot.ovstost = o.ovstost
+LEFT JOIN (SELECT hn, nextdate, MIN(nexttime) AS nexttime
+           FROM oapp WHERE nextdate = :vstdate GROUP BY hn, nextdate) oa ON oa.hn = o.hn
+WHERE o.vstdate = :vstdate;
+
+-- name: stamps
+-- คัดกรอง (SCR) : opd_dep_queue ของจุดคัดกรอง (accept_datetime เริ่มใช้ 28 ก.ย. 69)
+SELECT q.vn, 'SCR' AS stage_code, NULL AS reference_type, NULL AS reference_code,
+       q.depcode AS clinic_code,
+       COALESCE(q.accept_datetime, q.queue_datetime) AS time_start,
+       q.finish_datetime AS time_end
+FROM opd_dep_queue q
+JOIN ovst o ON o.vn = q.vn
+WHERE o.vstdate = :vstdate AND q.depcode = :screen_dep AND q.finish_datetime IS NOT NULL
+
+UNION ALL
+-- พบแพทย์ (PE) : ovst_service_time ประเภท DOCTOR + เลขที่ ว. ของแพทย์
+SELECT st.vn, 'PE',
+       CASE WHEN d.provider_type_code IN ('01', '011') THEN 'DR'
+            WHEN d.provider_type_code = '02' THEN 'DENT'
+            WHEN d.licenseno IS NOT NULL THEN 'LIC' END,
+       d.licenseno,
+       st.depcode,
+       st.service_begin_datetime, st.service_end_datetime
+FROM ovst_service_time st
+JOIN ovst o ON o.vn = st.vn
+LEFT JOIN doctor d ON d.code = st.doctor
+WHERE o.vstdate = :vstdate AND st.ovst_service_time_type_code = 'DOCTOR'
+  AND st.service_begin_datetime IS NOT NULL AND st.service_end_datetime IS NOT NULL
+
+UNION ALL
+-- ส่งตรวจทางห้องปฏิบัติการ (LAB) : lab_head สั่ง -> รายงานผล
+SELECT l.vn, 'LAB', 'ORDNO', CAST(l.lab_order_number AS CHAR), NULL,
+       CONCAT(l.order_date, ' ', l.order_time),
+       CONCAT(l.report_date, ' ', l.report_time)
+FROM lab_head l
+JOIN ovst o ON o.vn = l.vn
+WHERE o.vstdate = :vstdate AND l.report_date IS NOT NULL AND l.report_time IS NOT NULL
+
+UNION ALL
+-- ส่งตรวจทางรังสี (XRAY) : xray_report ขอ -> ถ่ายภาพ (ไม่มีเวลาอ่านผล)
+SELECT x.vn, 'XRAY', 'ORDNO', CAST(x.xn AS CHAR), NULL,
+       CONCAT(x.request_date, ' ', x.request_time),
+       CONCAT(x.accept_date, ' ', x.accept_time)
+FROM xray_report x
+JOIN ovst o ON o.vn = x.vn
+WHERE o.vstdate = :vstdate AND x.accept_date IS NOT NULL AND x.accept_time IS NOT NULL
+
+UNION ALL
+-- Consult (CONS) : doctor_consult ส่งปรึกษา -> ตอบกลับ
+SELECT c.vn, 'CONS', NULL, NULL, NULL,
+       CONCAT(c.consult_date, ' ', c.consult_time),
+       CONCAT(c.reply_date, ' ', c.reply_time)
+FROM doctor_consult c
+JOIN ovst o ON o.vn = c.vn
+WHERE o.vstdate = :vstdate AND c.reply_date IS NOT NULL AND c.reply_time IS NOT NULL
+
+UNION ALL
+-- รับยา (DRUG) : rx_stat ตรวจสอบใบสั่งยา -> จ่ายยา
+SELECT r.vn, 'DRUG', 'AREA', 'RX-OPD', NULL,
+       COALESCE(r.review_start_datetime, r.review_finish_datetime),
+       r.dispense_datetime
+FROM rx_stat r
+JOIN ovst o ON o.vn = r.vn
+WHERE o.vstdate = :vstdate AND r.dispense_datetime IS NOT NULL
+
+UNION ALL
+-- ชำระเงิน (CASH) : rcpt_print เวลาพิมพ์ใบเสร็จ (เฉพาะผู้จ่ายเงิน)
+SELECT p.vn, 'CASH', NULL, NULL, NULL,
+       CONCAT(p.bill_date, ' ', p.bill_time),
+       CONCAT(p.bill_date, ' ', p.bill_time)
+FROM rcpt_print p
+JOIN ovst o ON o.vn = p.vn
+WHERE o.vstdate = :vstdate AND p.bill_date IS NOT NULL;
+
+-- name: diagnosis
+SELECT d.vn, d.diagtype, 'WHO' AS diagcode_type, d.icd10 AS diagcode
+FROM ovstdiag d
+JOIN ovst o ON o.vn = d.vn
+WHERE o.vstdate = :vstdate;

@@ -1,0 +1,123 @@
+'use strict';
+/** แปลงผลลัพธ์ SQL จาก HIS เป็น payload ตามรูปแบบ save-service-time */
+const { normalizeTime, parseTime, formatTime } = require('../src/calc');
+
+/** แยกไฟล์ SQL ด้วยบรรทัด "-- name: xxx" */
+function parseSqlFile(text) {
+  const out = {};
+  let name = null;
+  let buf = [];
+  const flush = () => {
+    if (name) out[name] = buf.join('\n').trim().replace(/;\s*$/, '');
+  };
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^--\s*name:\s*(\S+)/);
+    if (m) {
+      flush();
+      name = m[1];
+      buf = [];
+    } else if (name) buf.push(line);
+  }
+  flush();
+  return out;
+}
+
+const s = (v) => (v === null || v === undefined || v === '' ? null : String(v));
+
+function toTime(v) {
+  if (v instanceof Date) return formatTime(v.getTime());
+  return normalizeTime(v);
+}
+
+function toDate(v) {
+  if (v instanceof Date) {
+    // mysql2 คืน DATE เป็น Date เวลาเที่ยงคืนตาม timezone ของเครื่อง
+    const p = (n) => String(n).padStart(2, '0');
+    return `${v.getFullYear()}-${p(v.getMonth() + 1)}-${p(v.getDate())}`;
+  }
+  return s(v) ? String(v).slice(0, 10) : null;
+}
+
+/**
+ * @param hospcode รหัสสถานพยาบาล
+ * @param visits rows จาก query visits
+ * @param stamps rows จาก query stamps
+ * @param diags rows จาก query diagnosis
+ */
+function buildPayload(hospcode, visits, stamps, diags, dataSource = 'HOSxP XE') {
+  const byVn = (rows) => {
+    const m = new Map();
+    for (const r of rows) {
+      const k = String(r.vn);
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(r);
+    }
+    return m;
+  };
+  const st = byVn(stamps);
+  const dx = byVn(diags);
+  const out = [];
+  for (const v of visits) {
+    const vn = String(v.vn);
+    const regis = toTime(v.time_regis);
+    if (!regis) continue;
+    const ts = (st.get(vn) || [])
+      .map((t) => ({
+        stage_code: s(t.stage_code),
+        reference_type: s(t.reference_type),
+        reference_code: s(t.reference_code),
+        clinic_code: s(t.clinic_code) || s(v.clinic_code),
+        clinic_type: s(v.clinic_type) || 'G',
+        time_start: toTime(t.time_start),
+        time_end: toTime(t.time_end),
+      }))
+      .filter((t) => t.stage_code && t.time_start && t.time_end && parseTime(t.time_end) >= parseTime(t.time_start))
+      .sort((a, b) => parseTime(a.time_start) - parseTime(b.time_start));
+    // time_finished = เวลาสิ้นสุดของขั้นตอนสุดท้าย (ถ้าไม่มี stage ใช้ time_regis)
+    let finished = parseTime(regis);
+    for (const t of ts) finished = Math.max(finished, parseTime(t.time_end));
+    out.push({
+      hospcode,
+      vn,
+      visit_date: toDate(v.visit_date),
+      prescription_no: s(v.prescription_no),
+      triage_level: s(v.triage_level) || '5',
+      service_type: s(v.service_type) || '1',
+      register_type: s(v.register_type) || '1',
+      clinic_code: s(v.clinic_code) || 'NA',
+      clinic_type: s(v.clinic_type) || 'G',
+      time_appointment: toTime(v.time_appointment),
+      time_arrival: toTime(v.time_arrival),
+      time_regis: regis,
+      time_finished: formatTime(finished),
+      result_code: s(v.result_code),
+      data_source: dataSource,
+      opd_visit_timestamp: ts,
+      diagnosis_opd: (dx.get(vn) || [])
+        .filter((d) => d.diagtype !== null && d.diagtype !== undefined)
+        .map((d) => ({ diagtype: Number(d.diagtype), diagcode_type: s(d.diagcode_type) || 'WHO', diagcode: s(d.diagcode) })),
+    });
+  }
+  return out;
+}
+
+/** แบ่ง array เป็นชุดตามขนาด JSON (ไม่เกิน maxBytes ก่อน gzip) */
+function chunkBySize(items, maxBytes = 4 * 1024 * 1024, maxRows = 1000) {
+  const chunks = [];
+  let cur = [];
+  let size = 0;
+  for (const it of items) {
+    const n = Buffer.byteLength(JSON.stringify(it));
+    if (cur.length && (size + n > maxBytes || cur.length >= maxRows)) {
+      chunks.push(cur);
+      cur = [];
+      size = 0;
+    }
+    cur.push(it);
+    size += n;
+  }
+  if (cur.length) chunks.push(cur);
+  return chunks;
+}
+
+module.exports = { parseSqlFile, buildPayload, chunkBySize };

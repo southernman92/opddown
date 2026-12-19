@@ -1,0 +1,224 @@
+'use strict';
+const ref = require('./reference');
+const { normalizeDate, parseTime } = require('./calc');
+
+const stageName = Object.fromEntries(ref.staging.map((s) => [s.stage_code, s.stage_name]));
+const triageName = Object.fromEntries(ref.triage.map((s) => [s.triage_code, `${s.triage_code} ${s.color}`]));
+const serviceName = Object.fromEntries(ref.service_type.map((s) => [s.service_code, s.service_name]));
+const clinicTypeName = Object.fromEntries(ref.opd_clinic_type.map((s) => [s.type_code, s.type_name]));
+
+function quantile(sorted, q) {
+  if (!sorted.length) return null;
+  const pos = (sorted.length - 1) * q;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+const r1 = (n) => (n === null || n === undefined || isNaN(n) ? null : Math.round(n * 10) / 10);
+
+function stats(list, target) {
+  const mins = list.map((v) => v.minute_usage).filter((m) => m !== null && m !== undefined).sort((a, b) => a - b);
+  const n = mins.length;
+  const sum = mins.reduce((a, b) => a + b, 0);
+  const within = mins.filter((m) => m <= target).length;
+  return {
+    visits: list.length,
+    measured: n,
+    avg: n ? r1(sum / n) : null,
+    median: r1(quantile(mins, 0.5)),
+    p90: r1(quantile(mins, 0.9)),
+    within_target: within,
+    pct_within: n ? r1((within * 100) / n) : null,
+  };
+}
+
+function groupBy(list, keyFn) {
+  const m = new Map();
+  for (const v of list) {
+    const k = keyFn(v);
+    if (!m.has(k)) m.set(k, []);
+    m.get(k).push(v);
+  }
+  return m;
+}
+
+function todayTH() {
+  return new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+}
+
+function buildFilter(q) {
+  const date_from = normalizeDate(q.date_from) || todayTH();
+  const date_to = normalizeDate(q.date_to) || date_from;
+  const where = ['v.visit_date BETWEEN ? AND ?'];
+  const args = [date_from, date_to];
+  if (q.hospcode) {
+    where.push('v.hospcode = ?');
+    args.push(String(q.hospcode));
+  }
+  if (q.clinic_type) {
+    where.push('v.clinic_type = ?');
+    args.push(String(q.clinic_type));
+  }
+  if (q.service_type) {
+    where.push('v.service_type = ?');
+    args.push(String(q.service_type));
+  }
+  if (q.clinic_code) {
+    where.push('v.clinic_code = ?');
+    args.push(String(q.clinic_code));
+  }
+  // ค่าเริ่มต้น: ตัวชี้วัด OPD ไม่รวม ER และ Telemedicine (ส่ง kpi_only=0 เพื่อดูทั้งหมด)
+  if (String(q.kpi_only ?? '1') !== '0') where.push("v.clinic_type <> 'E' AND v.service_type <> '5'");
+  return { date_from, date_to, where: where.join(' AND '), args };
+}
+
+function makeDashboard(db) {
+  function summary(q = {}) {
+    const target = Number(q.target) > 0 ? Number(q.target) : 120;
+    const f = buildFilter(q);
+    const visits = db
+      .prepare(`SELECT v.visit_id, v.hospcode, v.vn, v.visit_date, v.triage_level, v.service_type, v.register_type, v.clinic_code,
+          v.clinic_type, v.time_regis, v.time_finished, v.minute_usage, v.minute_usage_detail, v.consult, v.investigation,
+          v.result_code, h.hospname, c.clinic_name
+        FROM opd_visit v
+        LEFT JOIN hospital h ON h.hospcode = v.hospcode
+        LEFT JOIN lib_opd_clinic c ON c.hospcode = v.hospcode AND c.clinic_code = v.clinic_code
+        WHERE ${f.where}`)
+      .all(...f.args);
+    for (const v of visits) v.detail = v.minute_usage_detail ? JSON.parse(v.minute_usage_detail) : null;
+
+    const overall = stats(visits, target);
+    const withDetail = visits.filter((v) => v.detail);
+    overall.avg_wait = withDetail.length ? r1(withDetail.reduce((a, v) => a + v.detail.wait, 0) / withDetail.length) : null;
+    overall.avg_service = withDetail.length ? r1(withDetail.reduce((a, v) => a + v.detail.service, 0) / withDetail.length) : null;
+    overall.with_investigation = visits.filter((v) => v.investigation > 0).length;
+    overall.with_consult = visits.filter((v) => v.consult > 0).length;
+
+    const hospitals = db.prepare('SELECT hospcode, hospname FROM hospital WHERE isactive = 1 ORDER BY hospcode').all();
+    const byHospMap = groupBy(visits, (v) => v.hospcode);
+    const by_hospital = [];
+    const seen = new Set();
+    for (const h of hospitals) {
+      if (q.hospcode && h.hospcode !== q.hospcode) continue;
+      seen.add(h.hospcode);
+      by_hospital.push({ hospcode: h.hospcode, hospname: h.hospname, ...stats(byHospMap.get(h.hospcode) || [], target) });
+    }
+    for (const [k, list] of byHospMap) if (!seen.has(k)) by_hospital.push({ hospcode: k, hospname: list[0].hospname || k, ...stats(list, target) });
+
+    // stage: เวลาเฉลี่ยต่อ visit ที่มี stage นั้น
+    const stageAcc = {};
+    for (const v of withDetail) {
+      for (const [code, m] of Object.entries(v.detail.stages || {})) {
+        stageAcc[code] = stageAcc[code] || { stage_code: code, stage_name: stageName[code] || code, visits: 0, total: 0 };
+        stageAcc[code].visits += 1;
+        stageAcc[code].total += m;
+      }
+    }
+    const order = ref.staging.map((s) => s.stage_code);
+    const by_stage = Object.values(stageAcc)
+      .map((s) => ({ stage_code: s.stage_code, stage_name: s.stage_name, visits: s.visits, avg: r1(s.total / s.visits) }))
+      .sort((a, b) => order.indexOf(a.stage_code) - order.indexOf(b.stage_code));
+    if (withDetail.length) {
+      by_stage.push({ stage_code: 'WAIT', stage_name: 'รอระหว่างขั้นตอน', visits: withDetail.length, avg: overall.avg_wait });
+    }
+
+    const by_hour = [];
+    const hourMap = groupBy(visits, (v) => (v.time_regis ? Number(v.time_regis.slice(11, 13)) : -1));
+    for (let h = 0; h < 24; h++) {
+      const list = hourMap.get(h) || [];
+      if (list.length || (h >= 6 && h <= 20)) by_hour.push({ hour: h, ...stats(list, target) });
+    }
+
+    const dayMap = groupBy(visits, (v) => v.visit_date);
+    const by_day = [];
+    for (let t = parseTime(f.date_from); t <= parseTime(f.date_to) && by_day.length < 400; t += 86400000) {
+      const d = new Date(t + 7 * 3600000).toISOString().slice(0, 10);
+      by_day.push({ date: d, ...stats(dayMap.get(d) || [], target) });
+    }
+
+    const mapStats = (m, nameMap) =>
+      [...m.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0]))).map(([k, list]) => ({ code: k, name: nameMap[k] || k, ...stats(list, target) }));
+
+    const by_triage = mapStats(groupBy(visits, (v) => v.triage_level), triageName);
+    const by_service_type = mapStats(groupBy(visits, (v) => v.service_type), serviceName);
+    const by_clinic_type = mapStats(groupBy(visits, (v) => v.clinic_type), clinicTypeName);
+    const by_clinic = [...groupBy(visits, (v) => `${v.hospcode}|${v.clinic_code}`).entries()]
+      .map(([k, list]) => ({
+        hospcode: list[0].hospcode,
+        hospname: list[0].hospname,
+        clinic_code: list[0].clinic_code,
+        clinic_name: list[0].clinic_name || list[0].clinic_code,
+        ...stats(list, target),
+      }))
+      .sort((a, b) => (b.avg ?? -1) - (a.avg ?? -1))
+      .slice(0, 30);
+
+    const longest = visits
+      .filter((v) => v.minute_usage !== null)
+      .sort((a, b) => b.minute_usage - a.minute_usage)
+      .slice(0, 20)
+      .map((v) => ({
+        visit_id: v.visit_id,
+        hospcode: v.hospcode,
+        hospname: v.hospname,
+        vn: v.vn,
+        visit_date: v.visit_date,
+        clinic: v.clinic_name || v.clinic_code,
+        triage_level: v.triage_level,
+        service_type: serviceName[v.service_type] || v.service_type,
+        time_regis: v.time_regis,
+        time_finished: v.time_finished,
+        minute_usage: v.minute_usage,
+        wait: v.detail ? v.detail.wait : null,
+        bottleneck: v.detail ? topStage(v.detail.stages) : null,
+      }));
+
+    return {
+      filter: { date_from: f.date_from, date_to: f.date_to, hospcode: q.hospcode || null, target, kpi_only: String(q.kpi_only ?? '1') !== '0' },
+      overall,
+      by_hospital,
+      by_stage,
+      by_hour,
+      by_day,
+      by_triage,
+      by_service_type,
+      by_clinic_type,
+      by_clinic,
+      longest,
+    };
+  }
+
+  function topStage(stages) {
+    let best = null;
+    for (const [k, m] of Object.entries(stages || {})) if (!best || m > best.minutes) best = { stage_code: k, stage_name: stageName[k] || k, minutes: m };
+    return best;
+  }
+
+  function visitDetail(visitId) {
+    const v = db.prepare('SELECT v.*, h.hospname FROM opd_visit v LEFT JOIN hospital h ON h.hospcode = v.hospcode WHERE v.visit_id = ?').get(visitId);
+    if (!v) return null;
+    v.minute_usage_detail = v.minute_usage_detail ? JSON.parse(v.minute_usage_detail) : null;
+    v.timestamps = db
+      .prepare('SELECT stage_code, reference_type, reference_code, clinic_code, clinic_type, time_start, time_end, detail FROM opd_visit_timestamp WHERE visit_id = ? ORDER BY time_start, log_id')
+      .all(visitId)
+      .map((t) => ({ ...t, stage_name: stageName[t.stage_code] || t.stage_code }));
+    v.diagnosis = db.prepare('SELECT diagtype, diagcode_type, diagcode FROM diagnosis_opd WHERE visit_id = ? ORDER BY diagtype').all(visitId);
+    return v;
+  }
+
+  function dataStatus() {
+    return db
+      .prepare(`SELECT h.hospcode, h.hospname, h.district, h.isactive,
+          (SELECT MAX(created_at) FROM submission_log s WHERE s.hospcode = h.hospcode) AS last_submit,
+          (SELECT MAX(visit_date) FROM opd_visit v WHERE v.hospcode = h.hospcode) AS last_visit_date,
+          (SELECT COUNT(*) FROM opd_visit v WHERE v.hospcode = h.hospcode) AS total_visits,
+          (SELECT COUNT(*) FROM lib_opd_clinic c WHERE c.hospcode = h.hospcode) AS clinics
+        FROM hospital h ORDER BY h.hospcode`)
+      .all();
+  }
+
+  return { summary, visitDetail, dataStatus };
+}
+
+module.exports = { makeDashboard, quantile };

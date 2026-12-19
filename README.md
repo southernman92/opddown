@@ -1,0 +1,107 @@
+# OPD Down — ระบบติดตามระยะเวลารอคอยผู้ป่วยนอก จังหวัดตรัง
+
+Web application สำหรับลดระยะเวลารอคอยผู้ป่วยนอก (OPD Service Time) ของโรงพยาบาลสังกัดกระทรวงสาธารณสุข จังหวัดตรัง
+พัฒนาตามเอกสาร **"การส่งข้อมูลระยะเวลารอคอยผู้ป่วยนอก (Service Time) จากระบบ HIS เข้าสู่ระบบส่วนกลางผ่าน API — MOPH HIS Connect"**
+(กองบริหารการสาธารณสุข, 15 ธันวาคม 2569)
+
+## ส่วนประกอบ
+
+| ส่วน | รายละเอียด |
+|---|---|
+| **ฐานข้อมูลกลางระดับจังหวัด** | ตาราง `opd_visit`, `opd_visit_timestamp`, `lib_opd_clinic`, `diagnosis_opd` และ Data Reference (`service_type`, `register_type`, `opd_clinic_type`, `triage`, `staging`, `reference_type`, `lib_result`) ตาม Data Dictionary ในเอกสาร (`src/db.js`, `src/reference.js`) |
+| **API รูปแบบ MOPH HIS Connect** | `/api/his/login/api-key`, `/login/token-expire`, `/service-time/save-service-time`, `/service-time/get-service-time`, `/service-time/save-clinic`, `/reference` — path เดียวกับ Production `https://nrefer.moph.go.th/api/his` รองรับ `Content-Encoding: gzip` และ body สูงสุด ~5 MiB |
+| **คำนวณอัตโนมัติ** | `minute_usage`, `minute_usage_detail` (แยก stage / เวลารับบริการจริง / เวลารอระหว่างขั้นตอน), `consult`, `investigation`, `client_ip`, `lastupdate` — HIS ไม่ต้องส่ง (`src/calc.js`) |
+| **Dashboard OPD 120 นาที** | ภาพรวมจังหวัด, รายโรงพยาบาล, รายห้องตรวจ, แยก stage, แนวโน้มรายวัน, ตามชั่วโมงลงทะเบียน, Triage, ประเภทบริการ, Top 20 visit ที่นานที่สุดพร้อม Timeline หาจุดคอขวด |
+| **จัดการโรงพยาบาล** | เพิ่มโรงพยาบาล, ออก `api_key`/`secret_key`, ติดตามสถานะการส่งข้อมูลของแต่ละ รพ. |
+| **ตัวส่งข้อมูลจาก HIS** | `sender/send.js` + `sender/hosxp-xe4.sql` ดึงข้อมูลจาก HOSxP XE V.4 แล้วส่งเข้าระบบจังหวัด หรือส่ง MOPH HIS Connect ส่วนกลางได้โดยเปลี่ยน `API_URL` |
+
+## หลักการคำนวณระยะเวลารอคอย
+
+- `minute_usage` = `time_finished` − เวลาเริ่ม
+  - เวลาเริ่ม = `time_regis`
+  - ผู้ป่วยนัด (`service_type = 2`) ที่มาก่อนเวลานัด เริ่มนับที่ `time_appointment` (ตามหมายเหตุข้อ 2 ที่ให้ใช้ service_type ร่วมพิจารณา)
+- `minute_usage_detail` = `{ start_basis, total, service, wait, stages: { SCR, PE, LAB, ... } }`
+  - `service` = ผลรวมช่วงเวลาของทุก stage (รวมช่วงที่ซ้อนกัน)
+  - `wait` = `total − service` คือเวลาที่ผู้ป่วยรอระหว่างจุดบริการ — เป้าหมายหลักในการลดรอคอย
+- `consult` = จำนวน stage `CONS`, `investigation` = จำนวน stage `LAB`, `XRAY`, `PATHO`, `CYTO`
+- ตัวชี้วัด OPD 120 นาทีบน Dashboard ไม่นับ ER (`clinic_type = E`) และ Telemedicine (`service_type = 5`) โดยค่าเริ่มต้น (ยกเลิกได้ที่ตัวกรอง)
+
+## ติดตั้งและใช้งาน (เซิร์ฟเวอร์ สสจ.)
+
+ต้องการ Node.js 22 ขึ้นไป
+
+```bash
+npm ci
+cp .env.example .env        # ตั้งค่า ADMIN_PASSWORD
+npm start                   # http://localhost:3000
+```
+
+หรือใช้ Docker
+
+```bash
+docker build -t opddown .
+docker run -d -p 3000:3000 -e ADMIN_PASSWORD=รหัสผ่าน -v opd-data:/app/data opddown
+```
+
+ทดลองด้วยข้อมูลตัวอย่าง (โรงพยาบาล 10 แห่ง รหัสสมมติ 999xx):
+
+```bash
+npm run seed-demo           # สร้างข้อมูล 14 วันย้อนหลัง
+```
+
+> ข้อมูล DEMO ใช้รหัสสถานพยาบาลสมมติ ก่อนใช้งานจริงให้ลบไฟล์ `data/opd.sqlite`
+> แล้วเพิ่มโรงพยาบาลด้วยรหัส 5 หลักจริงที่หน้า "จัดการโรงพยาบาล"
+
+### ขั้นตอนเปิดใช้งานให้โรงพยาบาล
+
+1. ผู้ดูแลเข้าหน้า `/admin.html` → เพิ่มโรงพยาบาล (hospcode, ชื่อ, อำเภอ)
+2. กด **สร้าง Key** → ส่ง `api_key` / `secret_key` ให้ทีม IT ของโรงพยาบาล (ระบบไม่แสดง secret ซ้ำ)
+3. โรงพยาบาลตั้งค่าตัวส่งข้อมูล (ด้านล่าง) และตั้งเวลาส่งอัตโนมัติ
+
+## ตัวส่งข้อมูลจาก HOSxP XE V.4 (ติดตั้งที่โรงพยาบาล)
+
+```bash
+cp sender/.env.example sender/.env     # ตั้งค่าฐานข้อมูล HIS, API_URL, API_KEY, SECRET_KEY
+node sender/send.js --clinics --dry-run  # ตรวจข้อมูลก่อน ไม่ส่งจริง
+node sender/send.js --clinics            # ส่งทะเบียนห้องตรวจ + ข้อมูลวันนี้
+node sender/send.js --days 7             # ส่งย้อนหลัง 7 วัน
+```
+
+ตัวอย่าง crontab ส่งทุก 30 นาทีช่วงเวลาราชการ และส่งซ้ำของเมื่อวานตอนตี 1:
+
+```
+*/30 7-20 * * *  cd /opt/opddown && node sender/send.js
+0 1 * * *        cd /opt/opddown && node sender/send.js --days 2 --clinics
+```
+
+การ map ตาราง HOSxP → stage (อ้างอิง ER Diagram HOSxP XE v4 ในเอกสาร):
+
+| Stage | ตาราง HOSxP | เวลาเริ่ม → สิ้นสุด |
+|---|---|---|
+| SCR | `opd_dep_queue` (depcode จุดคัดกรอง) | accept_datetime → finish_datetime |
+| PE | `ovst_service_time` (DOCTOR) + `doctor.licenseno` | service_begin → service_end |
+| LAB | `lab_head` | order → report |
+| XRAY | `xray_report` | request → accept |
+| CONS | `doctor_consult` | consult → reply |
+| DRUG | `rx_stat` | review_start → dispense |
+| CASH | `rcpt_print` | bill_date + bill_time |
+
+> **สำคัญ:** โครงสร้างและการใช้งานตารางของแต่ละโรงพยาบาลอาจต่างกัน ให้ตรวจสอบ SQL ใน `sender/hosxp-xe4.sql`
+> กับฐานข้อมูลจริงด้วย `--dry-run` ก่อนใช้งาน · HIS อื่น (HOSxP V.3, HospitalOS, HI, iHospital, EPHIS, HIMPRO)
+> สามารถเขียนไฟล์ SQL ที่คืนคอลัมน์ชื่อเดียวกัน แล้วระบุ `HIS_SQL_FILE`
+
+## API
+
+ดูคู่มือฉบับเต็มที่หน้า `/api-docs.html` ของระบบ
+
+```bash
+TOKEN=$(curl -s -H "api_key: $API_KEY" -H "secret_key: $SECRET_KEY" http://localhost:3000/api/his/login/api-key | jq -r .token)
+gzip -c visits.json | curl -s -X POST http://localhost:3000/api/his/service-time/save-service-time \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -H "Content-Encoding: gzip" --data-binary @-
+```
+
+## ทดสอบ
+
+```bash
+npm test
+```

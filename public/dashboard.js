@@ -1,0 +1,291 @@
+'use strict';
+/* global Chart, el, fmt, thDate, todayISO, apiFetch, pctPill, minPill, renderTable */
+(function () {
+  const form = document.getElementById('filters');
+  const charts = {};
+  const C = { good: '#16a34a', warn: '#d97706', bad: '#dc2626', brand: '#0b6e4f', brand2: '#10916a', blue: '#2563eb', gray: '#94a3b8' };
+  Chart.defaults.font.family = getComputedStyle(document.documentElement).fontFamily;
+  Chart.defaults.font.size = 12.5;
+  Chart.defaults.maintainAspectRatio = false;
+
+  function setRange(from, to) {
+    form.date_from.value = from;
+    form.date_to.value = to;
+  }
+
+  function params() {
+    const p = new URLSearchParams();
+    for (const k of ['date_from', 'date_to', 'hospcode', 'clinic_code', 'service_type', 'clinic_type', 'target']) {
+      if (form[k].value) p.set(k, form[k].value);
+    }
+    p.set('kpi_only', form.kpi_only.checked ? '1' : '0');
+    return p;
+  }
+
+  function chart(id, config) {
+    if (charts[id]) charts[id].destroy();
+    charts[id] = new Chart(document.getElementById(id), config);
+  }
+
+  const colorFor = (m, target) => (m === null ? C.gray : m <= target ? C.good : m <= target * 1.25 ? C.warn : C.bad);
+
+  function renderKpis(o, target) {
+    const box = document.getElementById('kpis');
+    const kpi = (label, value, unit, hint, accent) =>
+      el('div', { class: `kpi${accent ? ' accent' : ''}` }, el('div', { class: 'label' }, label), el('div', { class: 'value' }, value, unit ? el('small', {}, unit) : null), hint ? el('div', { class: 'hint' }, hint) : null);
+    box.replaceChildren(
+      kpi('จำนวน Visit', fmt(o.visits), 'ครั้ง', `มีเวลาครบ ${fmt(o.measured)} ครั้ง`),
+      kpi(`ผ่านเป้าหมาย ≤ ${target} นาที`, o.pct_within === null ? '-' : fmt(o.pct_within, 1), '%', `${fmt(o.within_target)} จาก ${fmt(o.measured)} visit`, true),
+      kpi('เวลาเฉลี่ย', fmt(o.avg, 1), 'นาที', `มัธยฐาน ${fmt(o.median, 0)} · P90 ${fmt(o.p90, 0)} นาที`),
+      kpi('เวลารับบริการจริง (เฉลี่ย)', fmt(o.avg_service, 1), 'นาที', 'ผลรวมช่วงเวลาที่มีบันทึก stage'),
+      kpi('เวลารอคอยระหว่างขั้นตอน', fmt(o.avg_wait, 1), 'นาที', 'โอกาสลดรอคอยมากที่สุด'),
+      kpi('ส่งตรวจ Lab/X-ray', o.visits ? fmt((o.with_investigation * 100) / o.visits, 1) : '-', '%', `Consult ${fmt(o.with_consult)} visit`),
+    );
+  }
+
+  function renderCharts(r) {
+    const t = r.filter.target;
+    const hosp = r.by_hospital.filter((h) => h.measured > 0 || !r.filter.hospcode);
+    const shortName = (n) => String(n || '').replace(/^โรงพยาบาล/, 'รพ.');
+    chart('chHosp', {
+      type: 'bar',
+      data: {
+        labels: hosp.map((h) => shortName(h.hospname)),
+        datasets: [
+          { label: 'เวลาเฉลี่ย (นาที)', data: hosp.map((h) => h.avg), backgroundColor: hosp.map((h) => colorFor(h.avg, t)), borderRadius: 4 },
+          { type: 'line', label: `เป้าหมาย ${t} นาที`, data: hosp.map(() => t), borderColor: C.bad, borderDash: [6, 4], pointRadius: 0, borderWidth: 1.5 },
+        ],
+      },
+      options: {
+        plugins: { tooltip: { callbacks: { afterLabel: (ctx) => (ctx.datasetIndex === 0 ? `ผ่านเป้าหมาย ${fmt(hosp[ctx.dataIndex].pct_within, 1)}% · ${fmt(hosp[ctx.dataIndex].measured)} visit` : '') } } },
+        scales: { y: { beginAtZero: true, title: { display: true, text: 'นาที' } }, x: { ticks: { autoSkip: false, maxRotation: 60, minRotation: 30 } } },
+      },
+    });
+
+    const st = r.by_stage;
+    chart('chStage', {
+      type: 'bar',
+      data: {
+        labels: st.map((s) => `${s.stage_code} ${s.stage_name}`),
+        datasets: [{ label: 'นาทีเฉลี่ย', data: st.map((s) => s.avg), backgroundColor: st.map((s) => (s.stage_code === 'WAIT' ? C.warn : C.brand2)), borderRadius: 4 }],
+      },
+      options: {
+        indexAxis: 'y',
+        plugins: { legend: { display: false }, tooltip: { callbacks: { afterLabel: (ctx) => `${fmt(st[ctx.dataIndex].visits)} visit` } } },
+        scales: { x: { beginAtZero: true, title: { display: true, text: 'นาที' } } },
+      },
+    });
+
+    const days = r.by_day;
+    chart('chDay', {
+      type: 'line',
+      data: {
+        labels: days.map((d) => thDate(d.date)),
+        datasets: [
+          { label: 'เวลาเฉลี่ย (นาที)', data: days.map((d) => d.avg), borderColor: C.brand, backgroundColor: C.brand, yAxisID: 'y', tension: 0.25, spanGaps: true },
+          { label: '% ผ่านเป้าหมาย', data: days.map((d) => d.pct_within), borderColor: C.blue, backgroundColor: C.blue, yAxisID: 'y1', tension: 0.25, spanGaps: true },
+        ],
+      },
+      options: {
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          y: { beginAtZero: true, title: { display: true, text: 'นาที' } },
+          y1: { position: 'right', min: 0, max: 100, grid: { drawOnChartArea: false }, title: { display: true, text: '%' } },
+        },
+      },
+    });
+
+    const hours = r.by_hour;
+    chart('chHour', {
+      data: {
+        labels: hours.map((h) => `${String(h.hour).padStart(2, '0')}:00`),
+        datasets: [
+          { type: 'bar', label: 'จำนวน visit', data: hours.map((h) => h.visits), backgroundColor: '#a7f3d0', yAxisID: 'y', order: 2 },
+          { type: 'line', label: 'เวลาเฉลี่ย (นาที)', data: hours.map((h) => h.avg), borderColor: C.brand, backgroundColor: C.brand, yAxisID: 'y1', order: 1, spanGaps: true, tension: 0.25 },
+        ],
+      },
+      options: {
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          y: { beginAtZero: true, title: { display: true, text: 'visit' } },
+          y1: { position: 'right', beginAtZero: true, grid: { drawOnChartArea: false }, title: { display: true, text: 'นาที' } },
+        },
+      },
+    });
+  }
+
+  function statCols(t) {
+    return [
+      { label: 'Visit', num: true, render: (r) => fmt(r.visits) },
+      { label: 'เฉลี่ย (นาที)', num: true, render: (r) => minPill(r.avg, t) },
+      { label: 'มัธยฐาน', num: true, render: (r) => fmt(r.median, 0) },
+      { label: 'P90', num: true, render: (r) => fmt(r.p90, 0) },
+      { label: `≤ ${t} นาที`, num: true, render: (r) => pctPill(r.pct_within) },
+    ];
+  }
+
+  function renderTables(r) {
+    const t = r.filter.target;
+    renderTable(
+      document.getElementById('tbHosp'),
+      [
+        { label: 'รหัส', key: 'hospcode' },
+        { label: 'โรงพยาบาล', key: 'hospname' },
+        ...statCols(t),
+        {
+          label: 'สัดส่วนผ่านเป้าหมาย',
+          render: (h) => el('div', { class: 'bar' }, el('span', { style: `width:${h.pct_within || 0}%;background:${(h.pct_within || 0) >= 80 ? C.good : (h.pct_within || 0) >= 60 ? C.warn : C.bad}` })),
+        },
+      ],
+      [...r.by_hospital].sort((a, b) => (b.pct_within ?? -1) - (a.pct_within ?? -1)),
+      (h) => {
+        form.hospcode.value = h.hospcode;
+        loadClinics().then(load);
+      },
+    );
+    renderTable(document.getElementById('tbTriage'), [{ label: 'Triage', key: 'name' }, ...statCols(t).slice(0, 2), statCols(t)[4]], r.by_triage);
+    renderTable(document.getElementById('tbService'), [{ label: 'ประเภท', key: 'name' }, ...statCols(t).slice(0, 2), statCols(t)[4]], r.by_service_type);
+    renderTable(document.getElementById('tbClinicType'), [{ label: 'ประเภท', key: 'name' }, ...statCols(t).slice(0, 2), statCols(t)[4]], r.by_clinic_type);
+    renderTable(
+      document.getElementById('tbClinic'),
+      [{ label: 'โรงพยาบาล', key: 'hospname' }, { label: 'ห้องตรวจ', render: (c) => `${c.clinic_name} (${c.clinic_code})` }, ...statCols(t)],
+      r.by_clinic,
+    );
+    renderTable(
+      document.getElementById('tbLongest'),
+      [
+        { label: 'วันที่', render: (v) => thDate(v.visit_date) },
+        { label: 'โรงพยาบาล', key: 'hospname' },
+        { label: 'VN', key: 'vn' },
+        { label: 'ห้องตรวจ', key: 'clinic' },
+        { label: 'ประเภท', key: 'service_type' },
+        { label: 'ลงทะเบียน', render: (v) => (v.time_regis || '').slice(11, 16) },
+        { label: 'เสร็จสิ้น', render: (v) => (v.time_finished || '').slice(11, 16) },
+        { label: 'รวม (นาที)', num: true, render: (v) => minPill(v.minute_usage, t) },
+        { label: 'รอระหว่างขั้นตอน', num: true, render: (v) => fmt(v.wait, 0) },
+        { label: 'ขั้นตอนที่นานที่สุด', render: (v) => (v.bottleneck ? `${v.bottleneck.stage_code} (${fmt(v.bottleneck.minutes, 0)} นาที)` : '-') },
+      ],
+      r.longest,
+      (v) => openVisit(v.visit_id),
+    );
+  }
+
+  async function openVisit(visitId) {
+    const dlg = document.getElementById('dlgVisit');
+    const body = document.getElementById('dlgBody');
+    body.replaceChildren(el('div', { class: 'empty' }, 'กำลังโหลด...'));
+    dlg.showModal();
+    try {
+      const { result: v } = await apiFetch(`/api/dashboard/visit/${encodeURIComponent(visitId)}`);
+      document.getElementById('dlgTitle').textContent = `${v.hospname || v.hospcode} · VN ${v.vn}`;
+      const d = v.minute_usage_detail || {};
+      const meta = el(
+        'div',
+        { class: 'meta' },
+        el('div', {}, el('b', {}, 'วันที่'), thDate(v.visit_date)),
+        el('div', {}, el('b', {}, 'ห้องตรวจ'), `${v.clinic_code} (${v.clinic_type})`),
+        el('div', {}, el('b', {}, 'Triage'), v.triage_level),
+        el('div', {}, el('b', {}, 'เวลานัด'), v.time_appointment ? v.time_appointment.slice(11, 16) : '-'),
+        el('div', {}, el('b', {}, 'มาถึง'), v.time_arrival ? v.time_arrival.slice(11, 16) : '-'),
+        el('div', {}, el('b', {}, 'ลงทะเบียน'), v.time_regis.slice(11, 16)),
+        el('div', {}, el('b', {}, 'เสร็จสิ้น'), v.time_finished.slice(11, 16)),
+        el('div', {}, el('b', {}, 'รวม'), `${fmt(v.minute_usage)} นาที`),
+        el('div', {}, el('b', {}, 'รับบริการจริง'), `${fmt(d.service, 0)} นาที`),
+        el('div', {}, el('b', {}, 'รอระหว่างขั้นตอน'), `${fmt(d.wait, 0)} นาที`),
+        el('div', {}, el('b', {}, 'เริ่มนับจาก'), d.start_basis === 'appointment' ? 'เวลานัด' : 'เวลาลงทะเบียน'),
+        el('div', {}, el('b', {}, 'Lab/X-ray · Consult'), `${v.investigation} · ${v.consult}`),
+      );
+      const start = Date.parse(((d.start_basis === 'appointment' ? v.time_appointment : v.time_regis) || v.time_regis).replace(' ', 'T'));
+      const end = Date.parse(v.time_finished.replace(' ', 'T'));
+      const span = Math.max(end - start, 60000);
+      const tl = el('div', { class: 'timeline' });
+      for (const s of v.timestamps) {
+        const a = Date.parse(s.time_start.replace(' ', 'T'));
+        const b = Date.parse(s.time_end.replace(' ', 'T'));
+        const left = Math.max(0, ((a - start) / span) * 100);
+        const width = Math.max(0.8, Math.min(100 - left, ((b - a) / span) * 100));
+        tl.append(
+          el(
+            'div',
+            { class: 'tl-row' },
+            el('div', {}, `${s.stage_code} ${s.stage_name}`),
+            el('div', { class: 'tl-track' }, el('div', { class: 'tl-seg', style: `left:${left}%;width:${width}%`, title: `${s.time_start.slice(11, 16)} - ${s.time_end.slice(11, 16)}` })),
+            el('div', { class: 'muted' }, `${s.time_start.slice(11, 16)}-${s.time_end.slice(11, 16)} (${fmt((b - a) / 60000, 0)}′)`),
+          ),
+        );
+      }
+      if (!v.timestamps.length) tl.append(el('div', { class: 'empty' }, 'ไม่มีข้อมูล opd_visit_timestamp'));
+      const dx = v.diagnosis.length ? el('p', { class: 'muted' }, `ICD-10: ${v.diagnosis.map((x) => `${x.diagcode || '-'} (type ${x.diagtype})`).join(', ')}`) : null;
+      body.replaceChildren(meta, el('h4', {}, 'Timeline รายขั้นตอน'), tl, dx);
+    } catch (e) {
+      body.replaceChildren(el('div', { class: 'empty' }, `โหลดข้อมูลไม่สำเร็จ: ${e.message}`));
+    }
+  }
+
+  async function load(ev) {
+    if (ev) ev.preventDefault();
+    const btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      const { result } = await apiFetch(`/api/dashboard/summary?${params()}`);
+      document.getElementById('targetLabel').textContent = result.filter.target;
+      renderKpis(result.overall, result.filter.target);
+      renderCharts(result);
+      renderTables(result);
+      history.replaceState(null, '', `?${params()}`);
+    } catch (e) {
+      if (e.status === 401 || e.status === 403) document.getElementById('loginNotice').hidden = false;
+      document.getElementById('kpis').replaceChildren(el('div', { class: 'kpi' }, `โหลดข้อมูลไม่สำเร็จ: ${e.message}`));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function loadHospitals() {
+    try {
+      const { result } = await apiFetch('/api/dashboard/hospitals');
+      for (const h of result) form.hospcode.append(el('option', { value: h.hospcode }, `${h.hospcode} ${h.hospname}`));
+    } catch (e) {
+      if (e.status === 401 || e.status === 403) document.getElementById('loginNotice').hidden = false;
+    }
+  }
+
+  async function loadClinics() {
+    const sel = form.clinic_code;
+    sel.replaceChildren(el('option', { value: '' }, 'ทุกห้องตรวจ'));
+    sel.disabled = !form.hospcode.value;
+    if (!form.hospcode.value) return;
+    const { result } = await apiFetch(`/api/dashboard/clinics?hospcode=${encodeURIComponent(form.hospcode.value)}`);
+    for (const c of result) sel.append(el('option', { value: c.clinic_code }, `${c.clinic_name} (${c.clinic_code})`));
+  }
+
+  document.getElementById('btnToday').addEventListener('click', () => {
+    setRange(todayISO(), todayISO());
+    load();
+  });
+  document.getElementById('btnMonth').addEventListener('click', () => {
+    const t = todayISO();
+    setRange(`${t.slice(0, 8)}01`, t);
+    load();
+  });
+  document.getElementById('dlgClose').addEventListener('click', () => document.getElementById('dlgVisit').close());
+  form.hospcode.addEventListener('change', () => loadClinics());
+  form.addEventListener('submit', load);
+
+  (async function init() {
+    const q = new URLSearchParams(location.search);
+    const t = todayISO();
+    const weekAgo = new Date(Date.now() - 13 * 86400000);
+    const p = (n) => String(n).padStart(2, '0');
+    setRange(q.get('date_from') || `${weekAgo.getFullYear()}-${p(weekAgo.getMonth() + 1)}-${p(weekAgo.getDate())}`, q.get('date_to') || t);
+    for (const k of ['service_type', 'clinic_type', 'target']) if (q.get(k)) form[k].value = q.get(k);
+    if (q.get('kpi_only') === '0') form.kpi_only.checked = false;
+    await loadHospitals();
+    if (q.get('hospcode')) {
+      form.hospcode.value = q.get('hospcode');
+      await loadClinics().catch(() => {});
+      if (q.get('clinic_code')) form.clinic_code.value = q.get('clinic_code');
+    }
+    load();
+  })();
+})();

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard OPD 120 นาที | จังหวัดตรัง</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>ระบบติดตามระยะเวลารอคอยผู้ป่วยนอก (OPD Service Time)</h1>
+      <div class="sub">โรงพยาบาลสังกัดกระทรวงสาธารณสุข จังหวัดตรัง · เป้าหมาย OPD ไม่เกิน <span id="targetLabel">120</span> นาที</div>
+    </div>
+    <nav>
+      <a href="/" class="active">Dashboard</a>
+      <a href="/admin.html">จัดการโรงพยาบาล</a>
+      <a href="/api-docs.html">คู่มือ API</a>
+    </nav>
+  </header>
+
+  <main>
+    <form class="filters" id="filters">
+      <label>ตั้งแต่วันที่ <input type="date" name="date_from" required></label>
+      <label>ถึงวันที่ <input type="date" name="date_to" required></label>
+      <label>โรงพยาบาล
+        <select name="hospcode"><option value="">ทั้งจังหวัด</option></select>
+      </label>
+      <label>ห้องตรวจ
+        <select name="clinic_code" disabled><option value="">ทุกห้องตรวจ</option></select>
+      </label>
+      <label>ประเภทบริการ
+        <select name="service_type">
+          <option value="">ทั้งหมด</option>
+          <option value="1">ทั่วไป</option>
+          <option value="2">นัด</option>
+          <option value="5">Telemedicine</option>
+          <option value="99">อื่นๆ</option>
+        </select>
+      </label>
+      <label>ประเภทห้องตรวจ
+        <select name="clinic_type">
+          <option value="">ทั้งหมด</option>
+          <option value="G">ทั่วไป</option>
+          <option value="O">นอกเวลาราชการ</option>
+          <option value="S">SMC Clinic</option>
+          <option value="P">Premium clinic</option>
+          <option value="V">VIP Service</option>
+          <option value="E">ER</option>
+          <option value="N">อื่นๆ</option>
+        </select>
+      </label>
+      <label>เป้าหมาย (นาที) <input type="number" name="target" value="120" min="10" max="600" style="width:90px"></label>
+      <label class="check"><input type="checkbox" name="kpi_only" checked> &nbsp;ไม่รวม ER / Telemedicine</label>
+      <button type="submit">แสดงผล</button>
+      <button type="button" class="ghost" id="btnToday">วันนี้</button>
+      <button type="button" class="ghost" id="btnMonth">เดือนนี้</button>
+    </form>
+
+    <div id="loginNotice" class="notice" hidden>Dashboard นี้ต้องเข้าสู่ระบบ — กรุณาเข้าสู่ระบบที่หน้า <a href="/admin.html">จัดการโรงพยาบาล</a></div>
+
+    <section class="kpis" id="kpis"></section>
+
+    <section class="grid">
+      <div class="card span-7">
+        <h2>ระยะเวลาเฉลี่ยรายโรงพยาบาล</h2>
+        <p class="desc">ตั้งแต่ลงทะเบียน (หรือเวลานัด) ถึงสิ้นสุดบริการ · เส้นประ = เป้าหมาย</p>
+        <div class="chart-box tall"><canvas id="chHosp"></canvas></div>
+      </div>
+      <div class="card span-5">
+        <h2>เวลาเฉลี่ยแยกขั้นตอน (Stage)</h2>
+        <p class="desc">เฉลี่ยต่อ visit ที่ผ่านขั้นตอนนั้น · "รอคอยระหว่างขั้นตอน" = เวลาที่ไม่มีบันทึก stage</p>
+        <div class="chart-box tall"><canvas id="chStage"></canvas></div>
+      </div>
+      <div class="card span-6">
+        <h2>แนวโน้มรายวัน</h2>
+        <p class="desc">เวลาเฉลี่ย (นาที) และร้อยละที่ผ่านเป้าหมาย</p>
+        <div class="chart-box"><canvas id="chDay"></canvas></div>
+      </div>
+      <div class="card span-6">
+        <h2>จำนวนผู้ป่วยและเวลาเฉลี่ยตามชั่วโมงที่ลงทะเบียน</h2>
+        <p class="desc">ใช้วางแผนกำลังคนช่วงเวลาที่ผู้ป่วยหนาแน่น</p>
+        <div class="chart-box"><canvas id="chHour"></canvas></div>
+      </div>
+
+      <div class="card span-12">
+        <h2>สรุปรายโรงพยาบาล</h2>
+        <p class="desc">คลิกแถวเพื่อดูเฉพาะโรงพยาบาลนั้น</p>
+        <div class="table-wrap"><table id="tbHosp"></table></div>
+      </div>
+
+      <div class="card span-4">
+        <h2>แยกตามระดับ Triage</h2>
+        <div class="table-wrap"><table id="tbTriage"></table></div>
+      </div>
+      <div class="card span-4">
+        <h2>แยกตามประเภทบริการ</h2>
+        <div class="table-wrap"><table id="tbService"></table></div>
+      </div>
+      <div class="card span-4">
+        <h2>แยกตามประเภทห้องตรวจ</h2>
+        <div class="table-wrap"><table id="tbClinicType"></table></div>
+      </div>
+
+      <div class="card span-12">
+        <h2>ห้องตรวจที่ใช้เวลาเฉลี่ยนานที่สุด</h2>
+        <div class="table-wrap"><table id="tbClinic"></table></div>
+      </div>
+
+      <div class="card span-12">
+        <h2>Visit ที่ใช้เวลานานที่สุด 20 อันดับ</h2>
+        <p class="desc">คลิกเพื่อดู Timeline รายขั้นตอนและหาจุดคอขวด</p>
+        <div class="table-wrap"><table id="tbLongest"></table></div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="dlgVisit">
+    <div class="head"><h3 id="dlgTitle">รายละเอียด Visit</h3><button type="button" class="ghost" id="dlgClose">ปิด</button></div>
+    <div class="body" id="dlgBody"></div>
+  </dialog>
+
+  <footer>ข้อมูลส่งจากระบบ HIS ของโรงพยาบาลผ่าน API มาตรฐาน MOPH HIS Connect (Service Time) · ตามเอกสารกองบริหารการสาธารณสุข 15 ธ.ค. 2569</footer>
+
+  <script src="/vendor/chart.umd.min.js"></script>
+  <script src="/common.js"></script>
+  <script src="/dashboard.js"></script>
+</body>
+</html>
