@@ -141,3 +141,32 @@ test('save-clinic และ dashboard summary', async () => {
   assert.strictEqual(s.body.result.by_hospital[0].hospcode, '10736');
   assert.strictEqual(s.body.result.by_clinic[0].clinic_name, 'อายุรกรรม');
 });
+
+test('dashboard นับจำนวนแพทย์ (reference_type DR) ต่อชั่วโมง', async () => {
+  const token = await getToken();
+  const pe = (code, start, end, type = 'DR') => ({ stage_code: 'PE', reference_type: type, reference_code: code, time_start: `2026-12-20 ${start}`, time_end: `2026-12-20 ${end}` });
+  const v = (vn, stamps) =>
+    visit({ vn, visit_date: '2026-12-20', time_regis: '2026-12-20 08:00:00', time_finished: '2026-12-20 12:00:00', opd_visit_timestamp: stamps, diagnosis_opd: [] });
+  const data = [
+    v('D1', [pe('ว.1', '09:10:00', '09:20:00')]),
+    v('D2', [pe('ว.1', '09:30:00', '10:05:00')]), // คร่อม 2 ชั่วโมง
+    v('D3', [pe('ว.2', '09:40:00', '09:50:00')]),
+    v('D4', [pe('ท.9', '09:40:00', '09:50:00', 'DENT')]), // ทันตแพทย์ไม่นับ
+    v('D5', [pe('ว.2', '10:15:00', '10:25:00')]),
+  ];
+  const r = await call('/api/his/service-time/save-service-time', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ data }),
+  });
+  assert.ok(r.body.result.rows.every((x) => x.status === 200));
+  const s = (await call('/api/dashboard/summary?date_from=2026-12-20&date_to=2026-12-20')).body.result;
+  assert.strictEqual(s.overall.doctors, 2);
+  const h = (n) => s.by_hour.find((x) => x.hour === n);
+  assert.strictEqual(h(9).doctors, 2);
+  assert.strictEqual(h(9).pe_visits, 3);
+  assert.strictEqual(h(9).patients_per_doctor, 1.5);
+  assert.strictEqual(h(10).doctors, 2);
+  assert.strictEqual(h(10).pe_visits, 1);
+  assert.strictEqual(h(11).doctors, 0);
+});

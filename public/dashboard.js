@@ -39,6 +39,7 @@
       kpi('เวลาเฉลี่ย', fmt(o.avg, 1), 'นาที', `มัธยฐาน ${fmt(o.median, 0)} · P90 ${fmt(o.p90, 0)} นาที`),
       kpi('เวลารับบริการจริง (เฉลี่ย)', fmt(o.avg_service, 1), 'นาที', 'ผลรวมช่วงเวลาที่มีบันทึก stage'),
       kpi('เวลารอคอยระหว่างขั้นตอน', fmt(o.avg_wait, 1), 'นาที', 'โอกาสลดรอคอยมากที่สุด'),
+      kpi('แพทย์ที่ตรวจรักษา', fmt(o.doctors || 0), 'คน', 'provider type 01 (นับไม่ซ้ำ)'),
       kpi('ส่งตรวจ Lab/X-ray', o.visits ? fmt((o.with_investigation * 100) / o.visits, 1) : '-', '%', `Consult ${fmt(o.with_consult)} visit`),
     );
   }
@@ -102,13 +103,38 @@
         datasets: [
           { type: 'bar', label: 'จำนวน visit', data: hours.map((h) => h.visits), backgroundColor: '#ddd6fe', yAxisID: 'y', order: 2 },
           { type: 'line', label: 'เวลาเฉลี่ย (นาที)', data: hours.map((h) => h.avg), borderColor: C.brand, backgroundColor: C.brand, yAxisID: 'y1', order: 1, spanGaps: true, tension: 0.25 },
+          {
+            type: 'line',
+            label: 'จำนวนแพทย์ที่ตรวจ (คน)',
+            data: hours.map((h) => h.doctors || 0),
+            borderColor: C.good,
+            backgroundColor: C.good,
+            borderDash: [5, 3],
+            pointRadius: 3,
+            yAxisID: 'y2',
+            order: 0,
+          },
         ],
       },
       options: {
         interaction: { mode: 'index', intersect: false },
+        plugins: {
+          tooltip: {
+            callbacks: {
+              afterLabel: (ctx) => {
+                if (ctx.datasetIndex !== 2) return '';
+                const h = hours[ctx.dataIndex];
+                const lines = [`ตรวจ ${fmt(h.pe_visits || 0)} ครั้ง · ${h.patients_per_doctor === null || h.patients_per_doctor === undefined ? '-' : fmt(h.patients_per_doctor, 1)} ราย/แพทย์`];
+                if (h.doctors_max && h.doctors_max !== h.doctors) lines.push(`สูงสุด ${fmt(h.doctors_max)} คน/วัน`);
+                return lines;
+              },
+            },
+          },
+        },
         scales: {
           y: { beginAtZero: true, title: { display: true, text: 'visit' } },
           y1: { position: 'right', beginAtZero: true, grid: { drawOnChartArea: false }, title: { display: true, text: 'นาที' } },
+          y2: { position: 'right', beginAtZero: true, grid: { drawOnChartArea: false }, ticks: { precision: 0 }, title: { display: true, text: 'แพทย์ (คน)' } },
         },
       },
     });

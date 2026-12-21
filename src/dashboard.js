@@ -123,11 +123,15 @@ function makeDashboard(db) {
       by_stage.push({ stage_code: 'WAIT', stage_name: 'รอระหว่างขั้นตอน', visits: withDetail.length, avg: overall.avg_wait });
     }
 
+    const doc = doctorLoad(f);
+    overall.doctors = doc.total;
+
     const by_hour = [];
     const hourMap = groupBy(visits, (v) => (v.time_regis ? Number(v.time_regis.slice(11, 13)) : -1));
     for (let h = 0; h < 24; h++) {
       const list = hourMap.get(h) || [];
-      if (list.length || (h >= 6 && h <= 20)) by_hour.push({ hour: h, ...stats(list, target) });
+      const d = doc.byHour[h];
+      if (list.length || d.doctors || (h >= 6 && h <= 20)) by_hour.push({ hour: h, ...stats(list, target), ...d });
     }
 
     const dayMap = groupBy(visits, (v) => v.visit_date);
@@ -187,6 +191,60 @@ function makeDashboard(db) {
       by_clinic,
       longest,
     };
+  }
+
+  /**
+   * จำนวนแพทย์ (provider type 01) ที่ตรวจรักษาในแต่ละชั่วโมง
+   * นับจาก stage PE ที่ reference_type = 'DR' โดยใช้ reference_code (เลข ว. / รหัสแพทย์) แยกคน
+   * แพทย์ 1 คนนับในทุกชั่วโมงที่ช่วงเวลาตรวจ (time_start..time_end) คาบเกี่ยว
+   * หลายวัน: doctors = ค่าเฉลี่ยต่อวัน (เฉพาะวันที่มีข้อมูลแพทย์), doctors_max = วันที่มากที่สุด
+   */
+  function doctorLoad(f) {
+    const rows = db
+      .prepare(`SELECT v.hospcode, v.visit_date, t.reference_code, t.time_start, t.time_end
+        FROM opd_visit_timestamp t JOIN opd_visit v ON v.visit_id = t.visit_id
+        WHERE ${f.where} AND t.stage_code = 'PE' AND t.reference_type = 'DR'
+          AND t.reference_code IS NOT NULL AND t.reference_code <> ''`)
+      .all(...f.args);
+    const cells = new Map(); // `${date}|${hour}` -> Set(doctor)
+    const peCount = new Array(24).fill(0);
+    const days = new Set();
+    const all = new Set();
+    for (const r of rows) {
+      const who = `${r.hospcode}|${r.reference_code}`;
+      const date = String(r.time_start).slice(0, 10);
+      const h0 = Number(String(r.time_start).slice(11, 13));
+      const sameDay = String(r.time_end).slice(0, 10) === date;
+      const h1 = sameDay ? Number(String(r.time_end).slice(11, 13)) : 23;
+      if (!(h0 >= 0 && h0 < 24)) continue;
+      all.add(who);
+      days.add(date);
+      peCount[h0] += 1;
+      for (let h = h0; h <= Math.max(h0, Math.min(h1, 23)); h++) {
+        const k = `${date}|${h}`;
+        if (!cells.has(k)) cells.set(k, new Set());
+        cells.get(k).add(who);
+      }
+    }
+    const nDays = days.size || 1;
+    const byHour = [];
+    for (let h = 0; h < 24; h++) {
+      let sum = 0;
+      let max = 0;
+      for (const d of days) {
+        const n = (cells.get(`${d}|${h}`) || { size: 0 }).size;
+        sum += n;
+        max = Math.max(max, n);
+      }
+      const doctors = r1(sum / nDays);
+      byHour.push({
+        doctors,
+        doctors_max: max,
+        pe_visits: peCount[h],
+        patients_per_doctor: sum ? r1(peCount[h] / sum) : null,
+      });
+    }
+    return { total: all.size, days: days.size, byHour };
   }
 
   function topStage(stages) {
