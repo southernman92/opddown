@@ -27,7 +27,7 @@ test('isKpiVisit ไม่รวม ER และ Telemedicine', () => {
 
 test('ไฟล์ SQL HOSxP แยก query ได้ครบ', () => {
   const q = parseSqlFile(fs.readFileSync(path.join(__dirname, '..', 'sender', 'hosxp-xe4.sql'), 'utf8'));
-  assert.deepStrictEqual(Object.keys(q).sort(), ['clinics', 'diagnosis', 'hospcode', 'stamps', 'visits']);
+  assert.deepStrictEqual(Object.keys(q).sort(), ['check_doctors', 'clinics', 'diagnosis', 'hospcode', 'stamps', 'visits']);
   assert.match(q.stamps, /UNION ALL/);
 });
 

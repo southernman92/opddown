@@ -53,11 +53,14 @@ WHERE o.vstdate = :vstdate AND q.depcode = :screen_dep AND q.finish_datetime IS 
 
 UNION ALL
 -- พบแพทย์ (PE) : ovst_service_time ประเภท DOCTOR + เลขที่ ว. ของแพทย์
+-- reference_type DR = เฉพาะ doctor.provider_type_code = '01' (แพทย์) ใช้นับจำนวนแพทย์ต่อชั่วโมงบน dashboard
+-- reference_code = เลข ว. ถ้าไม่มีใช้รหัสแพทย์ใน HOSxP (doctor.code) เพื่อให้นับแยกคนได้
 SELECT st.vn, 'PE',
-       CASE WHEN d.provider_type_code IN ('01', '011') THEN 'DR'
+       CASE WHEN d.provider_type_code = '01' THEN 'DR'
             WHEN d.provider_type_code = '02' THEN 'DENT'
-            WHEN d.licenseno IS NOT NULL THEN 'LIC' END,
-       d.licenseno,
+            WHEN NULLIF(TRIM(d.licenseno), '') IS NOT NULL THEN 'LIC' END,
+       CASE WHEN d.provider_type_code IN ('01', '02') THEN COALESCE(NULLIF(TRIM(d.licenseno), ''), CONCAT('HX', d.code))
+            ELSE NULLIF(TRIM(d.licenseno), '') END,
        st.depcode,
        st.service_begin_datetime, st.service_end_datetime
 FROM ovst_service_time st
@@ -116,3 +119,16 @@ SELECT d.vn, d.diagtype, 'WHO' AS diagcode_type, d.icd10 AS diagcode
 FROM ovstdiag d
 JOIN ovst o ON o.vn = d.vn
 WHERE o.vstdate = :vstdate;
+
+-- name: check_doctors
+-- ใช้ตรวจสอบด้วย --check-doctors : แพทย์ที่ตรวจในวันนั้นแยกตาม provider_type_code
+SELECT COALESCE(d.provider_type_code, '(ว่าง)') AS provider_type_code,
+       COUNT(DISTINCT st.doctor) AS doctors,
+       COUNT(*) AS pe_rows,
+       SUM(NULLIF(TRIM(d.licenseno), '') IS NULL) AS no_licenseno
+FROM ovst_service_time st
+JOIN ovst o ON o.vn = st.vn
+LEFT JOIN doctor d ON d.code = st.doctor
+WHERE o.vstdate = :vstdate AND st.ovst_service_time_type_code = 'DOCTOR'
+GROUP BY d.provider_type_code
+ORDER BY provider_type_code;

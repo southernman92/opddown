@@ -11,6 +11,7 @@
  *   node sender/send.js --days 7              # ส่งย้อนหลัง 7 วัน (รวมวันนี้)
  *   node sender/send.js --clinics             # ส่งทะเบียนห้องตรวจ (lib_opd_clinic) ด้วย
  *   node sender/send.js --dry-run             # แสดง JSON ไม่ส่งจริง
+ *   node sender/send.js --check-doctors       # ตรวจจำนวนแพทย์ตาม provider_type_code (ไม่ส่งข้อมูล)
  *
  * ตั้งค่าผ่าน environment หรือไฟล์ sender/.env (ดู sender/.env.example)
  */
@@ -28,12 +29,13 @@ function loadEnv(file) {
 }
 
 function parseArgs(argv) {
-  const a = { days: 1, date: null, clinics: false, dryRun: false };
+  const a = { days: 1, date: null, clinics: false, dryRun: false, checkDoctors: false };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--date') a.date = argv[++i];
     else if (argv[i] === '--days') a.days = Math.max(1, Number(argv[++i]) || 1);
     else if (argv[i] === '--clinics') a.clinics = true;
     else if (argv[i] === '--dry-run') a.dryRun = true;
+    else if (argv[i] === '--check-doctors') a.checkDoctors = a.dryRun = true;
   }
   return a;
 }
@@ -112,6 +114,12 @@ async function main() {
       const p = { screen_dep: env.HOSXP_SCREEN_DEPCODE || '002' };
       for (const d of dates(args)) {
         const q = { ...p, vstdate: d };
+        if (args.checkDoctors) {
+          const [rows] = await conn.execute(queries.check_doctors, q);
+          console.log(`${d}: แพทย์ที่ตรวจ (ovst_service_time DOCTOR) แยกตาม provider_type_code — นับเป็นแพทย์เฉพาะ 01`);
+          console.table(rows);
+          continue;
+        }
         const [visits] = await conn.execute(queries.visits, q);
         const [stamps] = await conn.execute(queries.stamps, q);
         const [diags] = await conn.execute(queries.diagnosis, q);

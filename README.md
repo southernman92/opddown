@@ -105,3 +105,14 @@ gzip -c visits.json | curl -s -X POST http://localhost:3000/api/his/service-time
 ```bash
 npm test
 ```
+
+## จำนวนแพทย์ที่ตรวจรักษาต่อชั่วโมง (provider type 01)
+
+กราฟรายชั่วโมงบน dashboard แสดงจำนวนแพทย์ที่ตรวจรักษาในแต่ละชั่วโมง นับจาก stage `PE` ที่ `reference_type = DR`
+แยกคนด้วย `reference_code` (เลข ว.) แพทย์ 1 คนนับในทุกชั่วโมงที่ช่วงเวลาตรวจคาบเกี่ยว กรณีเลือกหลายวันแสดงค่าเฉลี่ยต่อวัน
+ไม่ต้องเปลี่ยนรูปแบบ payload — sender รุ่นเดิมส่ง `DR` + เลข ว. อยู่แล้ว
+
+sender รุ่นใหม่ (`sender/hosxp-xe4.sql`) ส่ง `DR` เฉพาะ `doctor.provider_type_code = '01'` และใช้ `HX<doctor.code>` แทนเมื่อแพทย์ไม่มีเลข ว.
+ตรวจข้อมูลที่ รพ. ได้ด้วย `node sender/send.js --check-doctors --date YYYY-MM-DD` (ไม่ส่งข้อมูล)
+
+API `GET /api/dashboard/summary` เพิ่มฟิลด์ `overall.doctors` และใน `by_hour[]`: `doctors`, `doctors_max`, `pe_visits`, `patients_per_doctor`

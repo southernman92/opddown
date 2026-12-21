@@ -89,7 +89,7 @@ function main() {
         if (service_type !== '5' && rand() < 0.4) stage('LAB', randn(55, 15) * load, { reference_type: 'ORDNO', reference_code: `L${vn}` });
         if (service_type !== '5' && rand() < 0.15) stage('XRAY', randn(30, 10) * load, { reference_type: 'ORDNO', reference_code: `X${vn}` });
         t += mins(randn(20, 10) * load); // รอพบแพทย์
-        stage('PE', randn(9, 4), { reference_type: clinic[0] === '005' ? 'DENT' : 'DR', reference_code: `ว.${10000 + Math.floor(rand() * 300)}` });
+        stage('PE', randn(9, 4), { reference_type: clinic[0] === '005' ? 'DENT' : 'DR', reference_code: `ว.${hospcode.slice(-2)}${clinic[0]}${Math.floor(rand() * (hospcode === '99901' ? 4 : 2))}` }); // แพทย์ประจำห้องตรวจ 2-4 คน
         if (rand() < 0.05) stage('CONS', randn(40, 15), { reference_type: 'DESVN', reference_code: `${vn}9` });
         stage('CASH', randn(4, 2));
         stage('DRUG', randn(18, 8) * load, { reference_type: 'AREA', reference_code: 'RX-OPD' });
