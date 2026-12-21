@@ -36,7 +36,7 @@ async function call(path, opts = {}) {
 
 test.before(async () => {
   const db = openDb(':memory:');
-  const app = createApp({ db, jwtSecret: 'test-secret', adminPassword: 'admin123' });
+  const app = createApp({ db, jwtSecret: 'test-secret', adminPassword: 'admin123', version: 'test-ver' });
   await new Promise((r) => {
     server = app.listen(0, r);
   });
@@ -169,4 +169,17 @@ test('dashboard นับจำนวนแพทย์ (reference_type DR) ต�
   assert.strictEqual(h(10).doctors, 2);
   assert.strictEqual(h(10).pe_visits, 1);
   assert.strictEqual(h(11).doctors, 0);
+});
+
+test('บันทึกเวอร์ชัน sender จาก header x-sender-version และแสดงในหน้า admin', async () => {
+  const r = await call('/api/his/login/api-key', { headers: { api_key: creds.api_key, secret_key: creds.secret_key, 'x-sender-version': 'abc1234' } });
+  assert.strictEqual(r.status, 200);
+  const login = await call('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'admin123' }) });
+  const list = await call('/api/admin/hospitals', { headers: { Authorization: `Bearer ${login.body.token}` } });
+  assert.strictEqual(list.body.server_version, 'test-ver');
+  const h = list.body.result.find((x) => x.hospcode === '10736');
+  assert.strictEqual(h.sender_version, 'abc1234');
+  assert.ok(h.sender_seen_at);
+  const health = await call('/api/health');
+  assert.strictEqual(health.body.version, 'test-ver');
 });

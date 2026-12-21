@@ -12,6 +12,7 @@
  *   node sender/send.js --clinics             # ส่งทะเบียนห้องตรวจ (lib_opd_clinic) ด้วย
  *   node sender/send.js --dry-run             # แสดง JSON ไม่ส่งจริง
  *   node sender/send.js --check-doctors       # ตรวจจำนวนแพทย์ตาม provider_type_code (ไม่ส่งข้อมูล)
+ *   node sender/send.js --version             # แสดงเวอร์ชัน (commit) ของ sender
  *
  * ตั้งค่าผ่าน environment หรือไฟล์ sender/.env (ดู sender/.env.example)
  */
@@ -19,6 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const { parseSqlFile, buildPayload, chunkBySize } = require('./build');
+const { gitVersion } = require('../src/version');
 
 function loadEnv(file) {
   if (!fs.existsSync(file)) return;
@@ -74,6 +76,7 @@ async function postJson(url, token, payload) {
 }
 
 async function main() {
+  if (process.argv.includes('--version')) return console.log(gitVersion());
   loadEnv(path.join(__dirname, '.env'));
   const args = parseArgs(process.argv.slice(2));
   const env = process.env;
@@ -97,7 +100,7 @@ async function main() {
     const hospcode = env.HOSPCODE || String((await conn.query(queries.hospcode))[0][0].hospcode);
     let token = null;
     if (!args.dryRun) {
-      const login = await api(`${apiUrl}/login/api-key`, { headers: { api_key: env.API_KEY || '', secret_key: env.SECRET_KEY || '' } });
+      const login = await api(`${apiUrl}/login/api-key`, { headers: { api_key: env.API_KEY || '', secret_key: env.SECRET_KEY || '', 'x-sender-version': gitVersion() } });
       token = login.token;
     }
     try {
