@@ -52,6 +52,14 @@ npm run seed-demo           # สร้างข้อมูล 14 วันย�
 > ข้อมูล DEMO ใช้รหัสสถานพยาบาลสมมติ ก่อนใช้งานจริงให้ลบไฟล์ `data/opd.sqlite`
 > แล้วเพิ่มโรงพยาบาลด้วยรหัส 5 หลักจริงที่หน้า "จัดการโรงพยาบาล"
 
+### อัปเดตเซิร์ฟเวอร์ สสจ.
+
+```bash
+sudo bash /opt/opddown/app/scripts/update-server.sh   # สำรอง DB -> git pull -> npm ci -> restart -> ตรวจ /api/health
+```
+
+หน้า `/admin.html` แสดงเวอร์ชันเซิร์ฟเวอร์ และคอลัมน์ "เวอร์ชัน sender" ของแต่ละ รพ. (สีเหลือง = รพ. ยังไม่ได้อัปเดต)
+
 ### ขั้นตอนเปิดใช้งานให้โรงพยาบาล
 
 1. ผู้ดูแลเข้าหน้า `/admin.html` → เพิ่มโรงพยาบาล (hospcode, ชื่อ, อำเภอ)
@@ -73,6 +81,15 @@ node sender/send.js --days 7             # ส่งย้อนหลัง 7 �
 */30 7-20 * * *  cd /opt/opddown && node sender/send.js
 0 1 * * *        cd /opt/opddown && node sender/send.js --days 2 --clinics
 ```
+
+อัปเดต sender อัตโนมัติทุกคืน เพื่อให้ทุกครั้งที่มีการอัปเดตระบบ รพ. ได้เวอร์ชันใหม่ด้วย:
+
+```
+30 2 * * *       /opt/opddown/sender/update.sh >> /opt/opddown/update.log 2>&1
+```
+
+Windows: `schtasks /create /tn "OPD-Update" /sc daily /st 02:30 /ru SYSTEM /tr "cmd /c C:\opddown\sender\update.cmd >> C:\opddown\update.log 2>&1"`
+ถ้าต้องแก้ SQL สำหรับ รพ. ให้คัดลอกเป็น `sender/local.sql` แล้วตั้ง `HIS_SQL_FILE=sender/local.sql` (ไม่ถูกเขียนทับเมื่ออัปเดต)
 
 การ map ตาราง HOSxP → stage (อ้างอิง ER Diagram HOSxP XE v4 ในเอกสาร):
 

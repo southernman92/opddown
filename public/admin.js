@@ -19,8 +19,18 @@
     return el('span', { class: `pill ${cls}`, title: new Date(t).toLocaleString('th-TH') }, txt);
   }
 
+  // เทียบ commit ของ sender ที่ รพ. กับเซิร์ฟเวอร์ สสจ. เพื่อดูว่า รพ. ไหนยังไม่อัปเดต
+  function senderVer(h, serverVersion) {
+    if (!h.sender_version) return el('span', { class: 'muted', title: 'sender รุ่นเก่าไม่ส่งเวอร์ชันมา หรือยังไม่เคยส่ง' }, '-');
+    const same = h.sender_version === serverVersion;
+    const seen = h.sender_seen_at ? new Date(`${h.sender_seen_at.replace(' ', 'T')}Z`).toLocaleString('th-TH') : '';
+    return el('span', { class: `pill ${same ? 'good' : 'warn'}`, title: `${same ? 'ตรงกับเซิร์ฟเวอร์ สสจ.' : `เซิร์ฟเวอร์ สสจ. = ${serverVersion}`} · ล่าสุด ${seen}` }, h.sender_version);
+  }
+
   async function loadHospitals() {
-    const { result } = await apiFetch('/api/admin/hospitals');
+    const { result, server_version: serverVersion } = await apiFetch('/api/admin/hospitals');
+    const verNote = document.getElementById('serverVersion');
+    if (verNote) verNote.textContent = serverVersion || '-';
     renderTable(
       document.getElementById('tbHosp'),
       [
@@ -33,6 +43,7 @@
         { label: 'visit_date ล่าสุด', render: (h) => thDate(h.last_visit_date) },
         { label: 'Visit ทั้งหมด', num: true, render: (h) => fmt(h.total_visits) },
         { label: 'ห้องตรวจ', num: true, render: (h) => fmt(h.clinics) },
+        { label: 'เวอร์ชัน sender', render: (h) => senderVer(h, serverVersion) },
         {
           label: '',
           render: (h) =>

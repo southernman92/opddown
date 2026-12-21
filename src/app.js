@@ -6,6 +6,7 @@ const auth = require('./auth');
 const { makeStore } = require('./service');
 const { makeDashboard } = require('./dashboard');
 const ref = require('./reference');
+const { gitVersion } = require('./version');
 
 function createApp(opts = {}) {
   const db = opts.db || openDb(opts.dbFile);
@@ -13,6 +14,7 @@ function createApp(opts = {}) {
   const adminPassword = opts.adminPassword ?? process.env.ADMIN_PASSWORD ?? '';
   const requireDashLogin = String(opts.dashboardRequireLogin ?? process.env.DASHBOARD_REQUIRE_LOGIN ?? '0') === '1';
   const bodyLimit = opts.bodyLimit || process.env.BODY_LIMIT || '6mb'; // เอกสารกำหนด data ไม่ควรเกิน 5 MiB
+  const version = opts.version || gitVersion();
   const store = makeStore(db);
   const dash = makeDashboard(db);
 
@@ -47,6 +49,7 @@ function createApp(opts = {}) {
   // ---------------------------------------------------------------------------
   const his = express.Router();
   const getHosp = db.prepare('SELECT * FROM hospital WHERE api_key = ? AND isactive = 1');
+  const markSender = db.prepare('UPDATE hospital SET sender_version = ?, sender_seen_at = CURRENT_TIMESTAMP WHERE hospcode = ?');
 
   his.get('/login/api-key', (req, res) => {
     const apiKey = req.get('api_key') || req.get('api-key') || req.get('x-api-key');
@@ -54,6 +57,8 @@ function createApp(opts = {}) {
     if (!apiKey || !secretKey) return fail(res, 400, 'ต้องระบุ headers api_key และ secret_key');
     const h = getHosp.get(apiKey);
     if (!h || !auth.checkSecret(secretKey, h.secret_hash, h.secret_salt)) return fail(res, 401, 'api_key หรือ secret_key ไม่ถูกต้อง');
+    const senderVersion = String(req.get('x-sender-version') || '').slice(0, 40);
+    if (senderVersion) markSender.run(senderVersion, h.hospcode);
     const { token, exp } = auth.signToken({ role: 'hospital', hospcode: h.hospcode }, jwtSecret);
     res.json({ status: 200, token, hospcode: h.hospcode, expire: new Date(exp * 1000).toISOString() });
   });
@@ -127,7 +132,7 @@ function createApp(opts = {}) {
   const dashGuard = requireDashLogin ? admin : (req, res, next) => next();
 
   api.get('/admin/hospitals', admin, (req, res) => {
-    res.json({ status: 200, result: dash.dataStatus().map((h) => ({ ...h, has_key: !!db.prepare('SELECT api_key FROM hospital WHERE hospcode=?').get(h.hospcode).api_key })) });
+    res.json({ status: 200, server_version: version, result: dash.dataStatus().map((h) => ({ ...h, has_key: !!db.prepare('SELECT api_key FROM hospital WHERE hospcode=?').get(h.hospcode).api_key })) });
   });
 
   const upsertHosp = db.prepare(`INSERT INTO hospital (hospcode, hospname, district, isactive) VALUES (@hospcode, @hospname, @district, @isactive)
@@ -168,7 +173,7 @@ function createApp(opts = {}) {
     res.json({ status: 200, result: rows });
   });
   api.get('/config', (req, res) => res.json({ status: 200, result: { dashboard_require_login: requireDashLogin, target_minutes: 120 } }));
-  api.get('/health', (req, res) => res.json({ status: 200, message: 'ok' }));
+  api.get('/health', (req, res) => res.json({ status: 200, message: 'ok', version }));
 
   app.use('/api', api);
 

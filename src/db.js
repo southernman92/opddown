@@ -122,6 +122,13 @@ function createRefTables(db) {
   }
 }
 
+// เพิ่มคอลัมน์ใหม่ให้ฐานข้อมูลที่สร้างจากเวอร์ชันก่อน
+function migrate(db) {
+  const cols = new Set(db.prepare('PRAGMA table_info(hospital)').all().map((c) => c.name));
+  if (!cols.has('sender_version')) db.exec('ALTER TABLE hospital ADD COLUMN sender_version VARCHAR(40)');
+  if (!cols.has('sender_seen_at')) db.exec('ALTER TABLE hospital ADD COLUMN sender_seen_at TIMESTAMP');
+}
+
 function openDb(file) {
   const target = file || process.env.DB_FILE || path.join(__dirname, '..', 'data', 'opd.sqlite');
   if (target !== ':memory:') fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -129,6 +136,7 @@ function openDb(file) {
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.exec(SCHEMA);
+  migrate(db);
   createRefTables(db);
   return db;
 }
