@@ -120,4 +120,11 @@ function chunkBySize(items, maxBytes = 4 * 1024 * 1024, maxRows = 1000) {
   return chunks;
 }
 
-module.exports = { parseSqlFile, buildPayload, chunkBySize };
+/** เพิ่ม PE สำรอง (service_time) เฉพาะ vn ที่ยังไม่มี PE จาก ovst_service_time */
+function mergeFallbackPe(stamps, fallback) {
+  const hasPe = new Set(stamps.filter((t) => t.stage_code === 'PE').map((t) => String(t.vn)));
+  const add = fallback.filter((t) => !hasPe.has(String(t.vn)));
+  return { stamps: add.length ? stamps.concat(add) : stamps, added: add.length };
+}
+
+module.exports = { parseSqlFile, buildPayload, chunkBySize, mergeFallbackPe };

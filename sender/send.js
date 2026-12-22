@@ -12,6 +12,10 @@
  *   node sender/send.js --clinics             # ส่งทะเบียนห้องตรวจ (lib_opd_clinic) ด้วย
  *   node sender/send.js --dry-run             # แสดง JSON ไม่ส่งจริง
  *   node sender/send.js --check-doctors       # ตรวจจำนวนแพทย์ตาม provider_type_code (ไม่ส่งข้อมูล)
+ *   node sender/send.js --check-schema        # ตรวจตาราง/คอลัมน์ HOSxP ที่ใช้ และจำนวนแถววันนี้ (อ่านอย่างเดียว)
+ *
+ * HOSXP_PE_SOURCE = auto (ค่าเริ่มต้น: ovst_service_time ก่อน ถ้า vn ไหนไม่มีใช้ service_time)
+ *                 | ovst_service_time | service_time
  *   node sender/send.js --version             # แสดงเวอร์ชัน (commit) ของ sender
  *
  * ตั้งค่าผ่าน environment หรือไฟล์ sender/.env (ดู sender/.env.example)
@@ -19,7 +23,7 @@
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
-const { parseSqlFile, buildPayload, chunkBySize } = require('./build');
+const { parseSqlFile, buildPayload, chunkBySize, mergeFallbackPe } = require('./build');
 const { gitVersion } = require('../src/version');
 
 function loadEnv(file) {
@@ -38,6 +42,7 @@ function parseArgs(argv) {
     else if (argv[i] === '--clinics') a.clinics = true;
     else if (argv[i] === '--dry-run') a.dryRun = true;
     else if (argv[i] === '--check-doctors') a.checkDoctors = a.dryRun = true;
+    else if (argv[i] === '--check-schema') a.checkSchema = a.dryRun = true;
   }
   return a;
 }
@@ -117,14 +122,39 @@ async function main() {
       const p = { screen_dep: env.HOSXP_SCREEN_DEPCODE || '002' };
       for (const d of dates(args)) {
         const q = { ...p, vstdate: d };
+        if (args.checkSchema) {
+          await checkSchema(conn, queries, q);
+          break;
+        }
         if (args.checkDoctors) {
           const [rows] = await conn.execute(queries.check_doctors, q);
-          console.log(`${d}: แพทย์ที่ตรวจ (ovst_service_time DOCTOR) แยกตาม provider_type_code — นับเป็นแพทย์เฉพาะ 01`);
+          console.log(`${d}: [1] แพทย์จาก ovst_service_time (DOCTOR) แยกตาม provider_type_code — นับเป็นแพทย์เฉพาะ 01`);
           console.table(rows);
+          if (queries.check_doctors_service_time) {
+            try {
+              const [r2] = await conn.execute(queries.check_doctors_service_time, q);
+              console.log(`${d}: [2] แพทย์จาก ovst.doctor + เวลาใน service_time (ใช้เมื่อ vn ไม่มีข้อมูลใน [1])`);
+              console.table(r2);
+            } catch (e) {
+              console.log(`${d}: [2] อ่าน service_time ไม่ได้: ${e.message}`);
+            }
+          }
           continue;
         }
         const [visits] = await conn.execute(queries.visits, q);
-        const [stamps] = await conn.execute(queries.stamps, q);
+        let [stamps] = await conn.execute(queries.stamps, q);
+        const peSource = (env.HOSXP_PE_SOURCE || 'auto').toLowerCase();
+        if (peSource === 'service_time') stamps = stamps.filter((t) => t.stage_code !== 'PE');
+        if (peSource !== 'ovst_service_time' && queries.stamps_pe_service_time) {
+          try {
+            const [fb] = await conn.execute(queries.stamps_pe_service_time, q);
+            const m = mergeFallbackPe(stamps, fb);
+            stamps = m.stamps;
+            if (m.added) console.log(`${d}: เพิ่มเวลาพบแพทย์จาก service_time ${m.added} visit`);
+          } catch (e) {
+            console.warn(`${d}: อ่าน service_time ไม่ได้ (ข้ามการเติม PE): ${e.message}`);
+          }
+        }
         const [diags] = await conn.execute(queries.diagnosis, q);
         const data = buildPayload(hospcode, visits, stamps, diags, env.DATA_SOURCE || 'HOSxP XE');
         if (args.dryRun) {
@@ -153,7 +183,49 @@ async function main() {
   }
 }
 
+async function checkSchema(conn, queries, q) {
+  const [cols] = await conn.query(queries.check_schema);
+  const have = new Set(cols.map((c) => `${c.table_name || c.TABLE_NAME}.${c.column_name || c.COLUMN_NAME}`));
+  const need = {
+    ovst_service_time: ['vn', 'doctor', 'ovst_service_time_type_code', 'service_begin_datetime', 'service_end_datetime'],
+    service_time: ['vn', 'service5', 'service12'],
+    ovst: ['vn', 'doctor', 'main_dep', 'vstdate'],
+    doctor: ['code', 'licenseno', 'provider_type_code'],
+    opd_dep_queue: ['accept_datetime', 'finish_datetime'],
+  };
+  console.log('ตาราง/คอลัมน์ที่ sender ใช้ (✓ มี, ✗ ไม่มี):');
+  for (const [t, list] of Object.entries(need)) console.log(`  ${t}: ${list.map((c) => `${have.has(`${t}.${c}`) ? '✓' : '✗'} ${c}`).join('  ')}`);
+  const counts = [
+    ['ovst (visit)', 'SELECT COUNT(*) n FROM ovst WHERE vstdate = :vstdate'],
+    ['ovst_service_time DOCTOR', "SELECT COUNT(*) n FROM ovst_service_time st JOIN ovst o ON o.vn = st.vn WHERE o.vstdate = :vstdate AND st.ovst_service_time_type_code = 'DOCTOR'"],
+    ['service_time มี service5+service12', "SELECT COUNT(*) n FROM service_time s JOIN ovst o ON o.vn = s.vn WHERE o.vstdate = :vstdate AND s.service5 > '00:00:00' AND s.service12 >= s.service5"],
+    ['ovst.doctor ไม่ว่าง', "SELECT COUNT(*) n FROM ovst WHERE vstdate = :vstdate AND doctor IS NOT NULL AND doctor <> ''"],
+    ['แพทย์ใน doctor ที่ provider_type_code = 01', "SELECT COUNT(*) n FROM doctor WHERE provider_type_code = '01'"],
+  ];
+  console.log(`จำนวนแถววันที่ ${q.vstdate}:`);
+  for (const [label, sql] of counts) {
+    try {
+      const [r] = await conn.execute(sql, q);
+      console.log(`  ${label}: ${r[0].n}`);
+    } catch (e) {
+      console.log(`  ${label}: อ่านไม่ได้ (${e.code || e.message})`);
+    }
+  }
+}
+
+function describeError(e) {
+  // fetch failed ของ Node ซ่อนสาเหตุจริงไว้ใน e.cause (DNS, certificate, timeout, proxy)
+  const c = e && e.cause;
+  if (!c) return e.message;
+  const code = c.code || (c.errors && c.errors[0] && c.errors[0].code) || '';
+  let hint = '';
+  if (/ENOTFOUND|EAI_AGAIN/.test(code)) hint = ' → DNS หาชื่อเซิร์ฟเวอร์ไม่เจอ ตรวจ DNS ของเครื่อง';
+  else if (/ECONNREFUSED|ETIMEDOUT|ECONNRESET|UND_ERR_CONNECT_TIMEOUT|ENETUNREACH/.test(code)) hint = ' → เชื่อมต่อพอร์ต 443 ไม่ได้ ตรวจ firewall / proxy ของ รพ.';
+  else if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER/.test(code)) hint = ' → ตรวจใบรับรอง SSL ไม่ผ่าน (มักเกิดเมื่อ รพ. มีอุปกรณ์ตรวจ HTTPS) ลองตั้ง NODE_OPTIONS=--use-system-ca';
+  return `${e.message}: ${code || c.message}${hint}`;
+}
+
 main().catch((e) => {
-  console.error('ส่งข้อมูลไม่สำเร็จ:', e.message);
+  console.error('ส่งข้อมูลไม่สำเร็จ:', describeError(e));
   process.exit(1);
 });

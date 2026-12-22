@@ -132,4 +132,8 @@ npm test
 sender รุ่นใหม่ (`sender/hosxp-xe4.sql`) ส่ง `DR` เฉพาะ `doctor.provider_type_code = '01'` และใช้ `HX<doctor.code>` แทนเมื่อแพทย์ไม่มีเลข ว.
 ตรวจข้อมูลที่ รพ. ได้ด้วย `node sender/send.js --check-doctors --date YYYY-MM-DD` (ไม่ส่งข้อมูล)
 
+รพ. ที่ไม่บันทึก `ovst_service_time` (เช่น HOSxP v.3) ตัวส่งจะเติมเวลาพบแพทย์จาก `service_time.service5` (เริ่มตรวจ) – `service12` (ตรวจเสร็จ)
+และแพทย์จาก `ovst.doctor` ให้อัตโนมัติ เฉพาะ visit ที่ไม่มี PE จาก `ovst_service_time` (ตั้ง `HOSXP_PE_SOURCE=ovst_service_time` เพื่อปิด)
+ตรวจโครงสร้างฐานข้อมูลแบบอ่านอย่างเดียวด้วย `node sender/send.js --check-schema --date YYYY-MM-DD`
+
 API `GET /api/dashboard/summary` เพิ่มฟิลด์ `overall.doctors` และใน `by_hour[]`: `doctors`, `doctors_max`, `pe_visits`, `patients_per_doctor`

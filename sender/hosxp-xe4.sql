@@ -132,3 +132,50 @@ LEFT JOIN doctor d ON d.code = st.doctor
 WHERE o.vstdate = :vstdate AND st.ovst_service_time_type_code = 'DOCTOR'
 GROUP BY d.provider_type_code
 ORDER BY provider_type_code;
+
+-- name: stamps_pe_service_time
+-- พบแพทย์ (PE) สำรอง สำหรับ รพ. ที่ไม่บันทึก ovst_service_time (เช่น HOSxP v.3 / หยุดบันทึกตั้งแต่ มี.ค. 69)
+-- service_time.service5 = เริ่มตรวจ (แพทย์เรียกเข้าห้องตรวจ), service12 = ตรวจเสร็จ (บันทึกสั่งยา/จบการตรวจ)
+-- แพทย์ = ovst.doctor (แพทย์ผู้ตรวจของ visit) ; send.js ใช้เฉพาะ vn ที่ไม่มี PE จาก ovst_service_time
+-- เป็นเวลาที่ HOSxP บันทึกจริง ไม่ใช่ค่าประมาณ; ถ้าไม่มีเวลาครบทั้งสองค่า หรือเวลาจบก่อนเวลาเริ่ม จะไม่ส่ง
+SELECT o.vn, 'PE' AS stage_code,
+       CASE WHEN d.provider_type_code = '01' THEN 'DR'
+            WHEN d.provider_type_code = '02' THEN 'DENT'
+            WHEN NULLIF(TRIM(d.licenseno), '') IS NOT NULL THEN 'LIC' END AS reference_type,
+       CASE WHEN d.provider_type_code IN ('01', '02') THEN COALESCE(NULLIF(TRIM(d.licenseno), ''), CONCAT('HX', d.code))
+            ELSE NULLIF(TRIM(d.licenseno), '') END AS reference_code,
+       o.main_dep AS clinic_code,
+       CONCAT(o.vstdate, ' ', s.service5) AS time_start,
+       CONCAT(o.vstdate, ' ', s.service12) AS time_end
+FROM service_time s
+JOIN ovst o ON o.vn = s.vn
+LEFT JOIN doctor d ON d.code = o.doctor
+WHERE o.vstdate = :vstdate
+  AND s.service5 IS NOT NULL AND s.service5 > '00:00:00'
+  AND s.service12 IS NOT NULL AND s.service12 >= s.service5;
+
+-- name: check_doctors_service_time
+-- ใช้กับ --check-doctors : แพทย์จาก ovst.doctor ของ visit ที่มีเวลาใน service_time
+SELECT COALESCE(NULLIF(d.provider_type_code, ''), '(ว่าง)') AS provider_type_code,
+       COUNT(DISTINCT o.doctor) AS doctors,
+       COUNT(*) AS visits,
+       SUM(s.service5 IS NOT NULL AND s.service5 > '00:00:00' AND s.service12 >= s.service5) AS with_exam_time,
+       SUM(d.code IS NULL) AS doctor_not_found
+FROM ovst o
+LEFT JOIN service_time s ON s.vn = o.vn
+LEFT JOIN doctor d ON d.code = o.doctor
+WHERE o.vstdate = :vstdate
+GROUP BY COALESCE(NULLIF(d.provider_type_code, ''), '(ว่าง)')
+ORDER BY provider_type_code;
+
+-- name: check_schema
+-- ใช้กับ --check-schema : ตรวจว่ามีตาราง/คอลัมน์ที่ sender ใช้หรือไม่ (อ่าน information_schema เท่านั้น)
+SELECT c.table_name, c.column_name
+FROM information_schema.columns c
+WHERE c.table_schema = DATABASE()
+  AND ((c.table_name = 'ovst_service_time' AND c.column_name IN ('vn', 'doctor', 'ovst_service_time_type_code', 'service_begin_datetime', 'service_end_datetime'))
+    OR (c.table_name = 'service_time' AND c.column_name IN ('vn', 'service5', 'service12'))
+    OR (c.table_name = 'ovst' AND c.column_name IN ('vn', 'doctor', 'main_dep', 'vstdate'))
+    OR (c.table_name = 'doctor' AND c.column_name IN ('code', 'licenseno', 'provider_type_code'))
+    OR (c.table_name = 'opd_dep_queue' AND c.column_name IN ('accept_datetime', 'finish_datetime')))
+ORDER BY c.table_name, c.column_name;
