@@ -127,4 +127,29 @@ function mergeFallbackPe(stamps, fallback) {
   return { stamps: add.length ? stamps.concat(add) : stamps, added: add.length };
 }
 
-module.exports = { parseSqlFile, buildPayload, chunkBySize, mergeFallbackPe };
+const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+/**
+ * รายการวันที่สำหรับส่งย้อนหลัง (ไม่เกินวันนี้)
+ *   fy = ปีงบประมาณ พ.ศ. เช่น 2569 -> 2025-10-01 ถึง 2026-09-30   หรือระบุ from / to (YYYY-MM-DD)
+ */
+function backfillDates({ fy, from, to }, today) {
+  if (fy) {
+    if (!/^25\d\d$/.test(String(fy))) throw new Error('--fy ต้องเป็นปีงบประมาณ พ.ศ. เช่น 2569');
+    from = `${fy - 544}-10-01`;
+    to = `${fy - 543}-09-30`;
+  }
+  const parse = (v, name) => {
+    const ms = /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? Date.parse(`${v}T00:00:00Z`) : NaN;
+    if (isNaN(ms) || isoDay(ms) !== v || v >= '2400') throw new Error(`${name} ต้องเป็นวันที่ ค.ศ. รูปแบบ YYYY-MM-DD`);
+    return ms;
+  };
+  const a = parse(from, '--from');
+  const b = Math.min(parse(to || today, '--to'), parse(today, 'วันนี้'));
+  if (a > b) throw new Error('ช่วงวันที่ย้อนหลังไม่ถูกต้อง (วันเริ่มอยู่หลังวันสิ้นสุดหรือหลังวันนี้)');
+  const out = [];
+  for (let t = a; t <= b; t += 86400000) out.push(isoDay(t));
+  return out;
+}
+
+module.exports = { backfillDates, parseSqlFile, buildPayload, chunkBySize, mergeFallbackPe };

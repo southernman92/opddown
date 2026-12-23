@@ -126,6 +126,8 @@ function createRefTables(db) {
 function migrate(db) {
   const cols = new Set(db.prepare('PRAGMA table_info(hospital)').all().map((c) => c.name));
   if (!cols.has('sender_version')) db.exec('ALTER TABLE hospital ADD COLUMN sender_version VARCHAR(40)');
+  // ประเภท รพ.: A = ศูนย์, S = ทั่วไป, F = ชุมชน (NULL = ยังไม่ระบุ)
+  if (!cols.has('hosp_type')) db.exec('ALTER TABLE hospital ADD COLUMN hosp_type CHAR(1)');
   if (!cols.has('sender_seen_at')) db.exec('ALTER TABLE hospital ADD COLUMN sender_seen_at TIMESTAMP');
 }
 

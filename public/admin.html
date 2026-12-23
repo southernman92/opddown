@@ -20,6 +20,7 @@
       </div>
       <nav>
       <a href="/">Dashboard</a>
+      <a href="/fiscal.html">ภาพรวมปีงบ</a>
       <a href="/admin.html" class="active">จัดการโรงพยาบาล</a>
       <a href="/api-docs.html">คู่มือ API</a>
     </nav>
@@ -43,6 +44,7 @@
           <label>รหัสสถานพยาบาล <input name="hospcode" required pattern="[0-9A-Za-z]{5,9}" style="width:120px"></label>
           <label>ชื่อโรงพยาบาล <input name="hospname" required style="width:300px"></label>
           <label>อำเภอ <input name="district" style="width:160px"></label>
+          <label>ประเภท <select name="hosp_type"><option value="">ไม่ระบุ</option><option value="A">รพ.ศูนย์</option><option value="S">รพ.ทั่วไป</option><option value="F">รพ.ชุมชน</option></select></label>
           <label>สถานะ <select name="isactive"><option value="1">ใช้งาน</option><option value="0">ปิดใช้งาน</option></select></label>
           <button type="submit">บันทึก</button>
           <button type="button" class="ghost" id="logout">ออกจากระบบ</button>

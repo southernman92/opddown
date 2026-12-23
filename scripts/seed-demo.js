@@ -53,10 +53,10 @@ function main() {
   const days = Number(process.argv[2] || 14);
   const db = openDb();
   const store = makeStore(db);
-  const insH = db.prepare('INSERT OR IGNORE INTO hospital (hospcode, hospname, district) VALUES (?,?,?)');
+  const insH = db.prepare('INSERT OR IGNORE INTO hospital (hospcode, hospname, district, hosp_type) VALUES (?,?,?,?)');
   const insC = db.prepare('INSERT OR REPLACE INTO lib_opd_clinic (hospcode, clinic_code, clinic_name, standard_code) VALUES (?,?,?,?)');
   for (const [code, name, district] of HOSPITALS) {
-    insH.run(code, name, district);
+    insH.run(code, name, district, code === '99901' ? 'A' : 'F');
     for (const c of CLINICS) insC.run(code, ...c);
   }
 

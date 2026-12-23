@@ -104,7 +104,8 @@ function normalizeVisit(raw, hospcode) {
   return { visit: v, stamps, diags };
 }
 
-function makeStore(db) {
+function makeStore(db, { onDayChanged } = {}) {
+  const getVisitDate = db.prepare('SELECT visit_date FROM opd_visit WHERE visit_id = ?');
   const upsertVisit = db.prepare(`
     INSERT INTO opd_visit (visit_id, hospcode, vn, visit_date, prescription_no, triage_level, service_type, register_type,
       clinic_code, clinic_type, time_appointment, time_arrival, time_regis, time_finished, result_code, detail, data_source,
@@ -149,18 +150,23 @@ function makeStore(db) {
   /** POST /service-time/save-service-time */
   function saveServiceTime(data, hospcode, clientIp) {
     const rows = [];
+    const days = new Set();
     data.forEach((raw, i) => {
       const rowno = i + 1;
       const vn = raw && raw.vn !== undefined ? String(raw.vn) : null;
       try {
         const n = normalizeVisit(raw, hospcode);
+        const old = getVisitDate.get(n.visit.visit_id);
         const u = saveOne(n, clientIp);
+        days.add(n.visit.visit_date);
+        if (old) days.add(old.visit_date);
         rows.push({ status: 200, message: 'success', rowno, vn, visit_id: n.visit.visit_id, minute_usage: u.minute_usage });
       } catch (e) {
         if (!(e instanceof RowError)) throw e;
         rows.push({ status: 400, message: e.message, rowno, vn, visit_id: null });
       }
     });
+    if (onDayChanged) for (const d of days) onDayChanged(hospcode, d);
     const ok = rows.filter((r) => r.status === 200).length;
     logSubmit.run(hospcode, rows.length, ok, rows.length - ok, clientIp ? String(clientIp).slice(0, 32) : null);
     return rows;

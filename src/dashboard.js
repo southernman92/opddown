@@ -267,7 +267,7 @@ function makeDashboard(db) {
 
   function dataStatus() {
     return db
-      .prepare(`SELECT h.hospcode, h.hospname, h.district, h.isactive, h.sender_version, h.sender_seen_at,
+      .prepare(`SELECT h.hospcode, h.hospname, h.district, h.hosp_type, h.isactive, h.sender_version, h.sender_seen_at,
           (SELECT MAX(created_at) FROM submission_log s WHERE s.hospcode = h.hospcode) AS last_submit,
           (SELECT MAX(visit_date) FROM opd_visit v WHERE v.hospcode = h.hospcode) AS last_visit_date,
           (SELECT COUNT(*) FROM opd_visit v WHERE v.hospcode = h.hospcode) AS total_visits,
