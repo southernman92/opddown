@@ -5,6 +5,7 @@ const { openDb } = require('./db');
 const auth = require('./auth');
 const { makeStore } = require('./service');
 const { makeDashboard } = require('./dashboard');
+const { makeFiscal, HOSP_TYPES } = require('./fiscal');
 const ref = require('./reference');
 const { gitVersion } = require('./version');
 
@@ -15,7 +16,8 @@ function createApp(opts = {}) {
   const requireDashLogin = String(opts.dashboardRequireLogin ?? process.env.DASHBOARD_REQUIRE_LOGIN ?? '0') === '1';
   const bodyLimit = opts.bodyLimit || process.env.BODY_LIMIT || '6mb'; // เอกสารกำหนด data ไม่ควรเกิน 5 MiB
   const version = opts.version || gitVersion();
-  const store = makeStore(db);
+  const fiscal = makeFiscal(db, { today: opts.today });
+  const store = makeStore(db, { onDayChanged: fiscal.refreshDay });
   const dash = makeDashboard(db);
 
   const app = express();
@@ -135,8 +137,9 @@ function createApp(opts = {}) {
     res.json({ status: 200, server_version: version, result: dash.dataStatus().map((h) => ({ ...h, has_key: !!db.prepare('SELECT api_key FROM hospital WHERE hospcode=?').get(h.hospcode).api_key })) });
   });
 
-  const upsertHosp = db.prepare(`INSERT INTO hospital (hospcode, hospname, district, isactive) VALUES (@hospcode, @hospname, @district, @isactive)
-    ON CONFLICT(hospcode) DO UPDATE SET hospname=excluded.hospname, district=excluded.district, isactive=excluded.isactive, lastupdate=CURRENT_TIMESTAMP`);
+  const upsertHosp = db.prepare(`INSERT INTO hospital (hospcode, hospname, district, isactive, hosp_type) VALUES (@hospcode, @hospname, @district, @isactive, @hosp_type)
+    ON CONFLICT(hospcode) DO UPDATE SET hospname=excluded.hospname, district=excluded.district, isactive=excluded.isactive,
+      hosp_type=COALESCE(excluded.hosp_type, hosp_type), lastupdate=CURRENT_TIMESTAMP`);
 
   api.post('/admin/hospitals', admin, (req, res) => {
     const b = req.body || {};
@@ -144,7 +147,9 @@ function createApp(opts = {}) {
     const hospname = String(b.hospname || '').trim();
     if (!/^[0-9A-Za-z]{5,9}$/.test(hospcode)) return fail(res, 400, 'hospcode ต้องเป็นรหัส 5-9 หลัก');
     if (!hospname) return fail(res, 400, 'ต้องระบุชื่อโรงพยาบาล');
-    upsertHosp.run({ hospcode, hospname, district: b.district ? String(b.district).trim() : null, isactive: String(b.isactive ?? '1') === '0' ? 0 : 1 });
+    const hosp_type = b.hosp_type ? String(b.hosp_type) : null;
+    if (hosp_type && !HOSP_TYPES[hosp_type]) return fail(res, 400, 'hosp_type ต้องเป็น A (ศูนย์), S (ทั่วไป) หรือ F (ชุมชน)');
+    upsertHosp.run({ hosp_type, hospcode, hospname, district: b.district ? String(b.district).trim() : null, isactive: String(b.isactive ?? '1') === '0' ? 0 : 1 });
     res.json({ status: 200, hospcode });
   });
 
@@ -158,6 +163,7 @@ function createApp(opts = {}) {
   });
 
   api.get('/dashboard/summary', dashGuard, (req, res) => res.json({ status: 200, result: dash.summary(req.query) }));
+  api.get('/dashboard/fiscal', dashGuard, (req, res) => res.json({ status: 200, result: fiscal.overview(req.query) }));
   api.get('/dashboard/visit/:visitId', dashGuard, (req, res) => {
     const v = dash.visitDetail(req.params.visitId);
     if (!v) return fail(res, 404, 'ไม่พบ visit');
@@ -190,6 +196,9 @@ function createApp(opts = {}) {
     console.error(err);
     fail(res, 500, 'เกิดข้อผิดพลาดภายในระบบ');
   });
+
+  // สรุปข้อมูลที่มีอยู่ก่อนอัปเดตเวอร์ชัน โดยไม่หน่วงการเริ่มระบบ
+  fiscal.startBackfill().catch((e) => console.error('สรุปข้อมูลรายวันไม่สำเร็จ:', e));
 
   app.locals.db = db;
   return app;

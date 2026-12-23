@@ -73,20 +73,21 @@ function unionMinutes(intervals, lo, hi) {
 
 const round1 = (n) => Math.round(n * 10) / 10;
 
+/** เวลาเริ่มนับ: ผู้ป่วยนัดที่มาก่อนเวลานัดเริ่มที่เวลานัด นอกนั้นเริ่มที่เวลาลงทะเบียน */
+function visitStart(visit) {
+  const regis = parseTime(visit.time_regis);
+  const finished = parseTime(visit.time_finished);
+  const appt = parseTime(visit.time_appointment);
+  const early = String(visit.service_type) === '2' && appt !== null && regis !== null && appt > regis;
+  return { start: early ? appt : regis, basis: early ? 'appointment' : 'regis', finished };
+}
+
 /**
  * @param visit opd_visit (ค่าเวลาเป็น string)
  * @param stamps opd_visit_timestamp[]
  */
 function computeUsage(visit, stamps = []) {
-  const regis = parseTime(visit.time_regis);
-  const finished = parseTime(visit.time_finished);
-  const appt = parseTime(visit.time_appointment);
-  let start = regis;
-  let basis = 'regis';
-  if (String(visit.service_type) === '2' && appt !== null && regis !== null && appt > regis) {
-    start = appt;
-    basis = 'appointment';
-  }
+  const { start, basis, finished } = visitStart(visit);
   const consult = stamps.filter((s) => CONSULT_STAGES.includes(s.stage_code)).length;
   const investigation = stamps.filter((s) => INVESTIGATION_STAGES.includes(s.stage_code)).length;
 
@@ -121,9 +122,53 @@ function computeUsage(visit, stamps = []) {
   };
 }
 
+const MAX_STEP_MIN = 24 * 60;
+
+/**
+ * แยกเวลาของ visit เป็นขั้นตอน (นาที) สำหรับหน้าภาพรวมปีงบประมาณ — null = ไม่มีข้อมูลพอจะคำนวณ
+ *  wait_scr = เวลาเริ่มนับ -> เริ่มคัดกรอง          scr  = ช่วงเวลาคัดกรอง
+ *  wait_doc = คัดกรองเสร็จ -> เริ่มพบแพทย์ครั้งแรก    exam = ช่วงเวลาพบแพทย์รวมทุกครั้ง
+ *  drug     = ตรวจเสร็จ -> ได้รับยา (รวมรอยา)      lab / xray = ช่วงส่งตรวจ (ซ้อนอยู่ในเวลารอ จึงไม่บวกเพิ่ม)
+ * visit ที่ไม่มี stage เลยไม่มีเวลาสิ้นสุดจริง จึงไม่คิด total; ค่าที่เกิน 24 ชม. ถือเป็นผลข้ามวัน/บันทึกผิด ไม่นำมาเฉลี่ย
+ */
+function computeSteps(visit, stamps = []) {
+  const byStage = {};
+  for (const s of stamps) {
+    const a = parseTime(s.time_start);
+    const b = parseTime(s.time_end);
+    if (a === null || b === null || b < a) continue;
+    (byStage[s.stage_code] = byStage[s.stage_code] || []).push([a, b]);
+  }
+  const ok = (ms) => (ms === null || ms / 60000 > MAX_STEP_MIN ? null : Math.max(0, ms) / 60000);
+  const span = (code) => {
+    const mins = byStage[code] ? unionMinutes(byStage[code], -Infinity, Infinity) : null;
+    return mins === null || mins > MAX_STEP_MIN ? null : mins;
+  };
+  const min = (list, i) => Math.min(...list.map((x) => x[i]));
+  const { SCR, PE, DRUG } = byStage;
+  const { start, finished } = visitStart(visit);
+  const total = stamps.length && start !== null && finished !== null ? finished - start : null;
+  let drug = null;
+  if (PE && DRUG) {
+    const got = Math.max(...DRUG.map((x) => x[1]));
+    const exams = PE.map((x) => x[1]).filter((t) => t <= got);
+    if (exams.length) drug = got - Math.max(...exams);
+  }
+  return {
+    total: ok(total),
+    wait_scr: ok(SCR && start !== null ? min(SCR, 0) - start : null),
+    scr: span('SCR'),
+    wait_doc: ok(SCR && PE ? min(PE, 0) - min(SCR, 1) : null),
+    exam: span('PE'),
+    drug: ok(drug),
+    lab: span('LAB'),
+    xray: span('XRAY'),
+  };
+}
+
 /** visit ที่นับในตัวชี้วัด OPD 120 นาที: ไม่รวม ER และ Telemedicine */
 function isKpiVisit(v) {
   return v.clinic_type !== 'E' && String(v.service_type) !== '5';
 }
 
-module.exports = { parseTime, formatTime, normalizeTime, normalizeDate, computeUsage, isKpiVisit, unionMinutes };
+module.exports = { parseTime, formatTime, normalizeTime, normalizeDate, computeUsage, computeSteps, isKpiVisit, unionMinutes };

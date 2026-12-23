@@ -9,6 +9,8 @@
  *   node sender/send.js                       # ส่งข้อมูลวันนี้
  *   node sender/send.js --date 2026-12-18     # ส่งวันที่ระบุ
  *   node sender/send.js --days 7              # ส่งย้อนหลัง 7 วัน (รวมวันนี้)
+ *   node sender/send.js --fy 2569             # ส่งย้อนหลังทั้งปีงบประมาณ (ควรรันนอกเวลาราชการ)
+ *   node sender/send.js --from 2026-10-01 --to 2026-11-30   # ส่งย้อนหลังตามช่วงวันที่
  *   node sender/send.js --clinics             # ส่งทะเบียนห้องตรวจ (lib_opd_clinic) ด้วย
  *   node sender/send.js --dry-run             # แสดง JSON ไม่ส่งจริง
  *   node sender/send.js --check-doctors       # ตรวจจำนวนแพทย์ตาม provider_type_code (ไม่ส่งข้อมูล)
@@ -23,7 +25,7 @@
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
-const { parseSqlFile, buildPayload, chunkBySize, mergeFallbackPe } = require('./build');
+const { parseSqlFile, buildPayload, chunkBySize, mergeFallbackPe, backfillDates } = require('./build');
 const { gitVersion } = require('../src/version');
 
 function loadEnv(file) {
@@ -38,6 +40,9 @@ function parseArgs(argv) {
   const a = { days: 1, date: null, clinics: false, dryRun: false, checkDoctors: false };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--date') a.date = argv[++i];
+    else if (argv[i] === '--fy') a.fy = argv[++i] || 'ไม่ระบุ';
+    else if (argv[i] === '--from') a.from = argv[++i] || 'ไม่ระบุ';
+    else if (argv[i] === '--to') a.to = argv[++i];
     else if (argv[i] === '--days') a.days = Math.max(1, Number(argv[++i]) || 1);
     else if (argv[i] === '--clinics') a.clinics = true;
     else if (argv[i] === '--dry-run') a.dryRun = true;
@@ -47,7 +52,8 @@ function parseArgs(argv) {
   return a;
 }
 
-function dates({ date, days }) {
+function dates({ date, days, fy, from, to }) {
+  if (fy || from) return backfillDates({ fy, from, to }, new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10));
   const base = date ? new Date(`${date}T12:00:00+07:00`) : new Date();
   const out = [];
   for (let i = days - 1; i >= 0; i--) {
@@ -87,6 +93,8 @@ async function main() {
   const env = process.env;
   const apiUrl = (env.API_URL || 'http://localhost:3000/api/his').replace(/\/$/, '');
   const sqlFile = env.HIS_SQL_FILE || path.join(__dirname, 'hosxp-xe4.sql');
+  const dayList = dates(args);
+  const backfill = Boolean(args.fy || args.from);
   const queries = parseSqlFile(fs.readFileSync(sqlFile, 'utf8'));
 
   const mysql = require('mysql2/promise');
@@ -104,10 +112,13 @@ async function main() {
   try {
     const hospcode = env.HOSPCODE || String((await conn.query(queries.hospcode))[0][0].hospcode);
     let token = null;
-    if (!args.dryRun) {
+    let tokenAt = 0;
+    const signIn = async () => {
       const login = await api(`${apiUrl}/login/api-key`, { headers: { api_key: env.API_KEY || '', secret_key: env.SECRET_KEY || '', 'x-sender-version': gitVersion() } });
       token = login.token;
-    }
+      tokenAt = Date.now();
+    };
+    if (!args.dryRun) await signIn();
     try {
       if (args.clinics && queries.clinics) {
         const [rows] = await conn.query(queries.clinics);
@@ -120,11 +131,11 @@ async function main() {
         }
       }
       const p = { screen_dep: env.HOSXP_SCREEN_DEPCODE || '002' };
-      for (const d of dates(args)) {
+      const sendDay = async (d) => {
         const q = { ...p, vstdate: d };
         if (args.checkSchema) {
           await checkSchema(conn, queries, q);
-          break;
+          return 'stop';
         }
         if (args.checkDoctors) {
           const [rows] = await conn.execute(queries.check_doctors, q);
@@ -139,7 +150,7 @@ async function main() {
               console.log(`${d}: [2] อ่าน service_time ไม่ได้: ${e.message}`);
             }
           }
-          continue;
+          return;
         }
         const [visits] = await conn.execute(queries.visits, q);
         let [stamps] = await conn.execute(queries.stamps, q);
@@ -159,7 +170,7 @@ async function main() {
         const data = buildPayload(hospcode, visits, stamps, diags, env.DATA_SOURCE || 'HOSxP XE');
         if (args.dryRun) {
           console.log(JSON.stringify({ date: d, count: data.length, sample: data.slice(0, 3) }, null, 2));
-          continue;
+          return;
         }
         let ok = 0;
         let fail = 0;
@@ -174,7 +185,27 @@ async function main() {
           }
         }
         console.log(`${d}: ส่ง ${data.length} visit สำเร็จ ${ok} ผิดพลาด ${fail}`);
+      };
+      const failed = [];
+      for (const [i, d] of dayList.entries()) {
+        try {
+          // ส่งย้อนหลังใช้เวลานานกว่าอายุ token จึงเข้าสู่ระบบใหม่เป็นระยะ
+          if (token && Date.now() - tokenAt > 30 * 60000) await signIn();
+          if (backfill && i % 10 === 0) console.log(`[${i + 1}/${dayList.length}] กำลังส่ง ${d}`);
+          if ((await sendDay(d)) === 'stop') break;
+        } catch (e) {
+          if (!backfill) throw e;
+          failed.push(d);
+          console.error(`${d}: ไม่สำเร็จ: ${describeError(e)}`);
+          // ผิดพลาดติดกันตั้งแต่ต้น หรือฐานข้อมูลหลุด: หยุด ไม่ต้องไล่ส่งทุกวันที่เหลือ
+          if (e.fatal || (failed.length === 5 && i === 4)) throw e;
+        }
+        if (backfill) await new Promise((ok) => setTimeout(ok, 300)); // เว้นจังหวะ ลดภาระฐานข้อมูล HIS
       }
+      if (failed.length) {
+        console.error(`ส่งไม่สำเร็จ ${failed.length} วัน ส่งซ้ำด้วย --date: ${failed.join(', ')}`);
+        process.exitCode = 1;
+      } else if (backfill && !args.dryRun) console.log(`ส่งย้อนหลังครบ ${dayList.length} วัน (${dayList[0]} ถึง ${dayList[dayList.length - 1]})`);
     } finally {
       if (token) await api(`${apiUrl}/login/token-expire`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
     }

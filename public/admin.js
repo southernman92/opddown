@@ -37,6 +37,7 @@
         { label: 'รหัส', key: 'hospcode' },
         { label: 'โรงพยาบาล', key: 'hospname' },
         { label: 'อำเภอ', render: (h) => h.district || '-' },
+        { label: 'ประเภท', render: (h) => ({ A: 'รพ.ศูนย์', S: 'รพ.ทั่วไป', F: 'รพ.ชุมชน' })[h.hosp_type] || el('span', { class: 'pill warn' }, 'ยังไม่ระบุ') },
         { label: 'สถานะ', render: (h) => (h.isactive ? 'ใช้งาน' : 'ปิด') },
         { label: 'API Key', render: (h) => (h.has_key ? 'มีแล้ว' : el('span', { class: 'muted' }, 'ยังไม่มี')) },
         { label: 'ส่งข้อมูลล่าสุด', render: (h) => ago(h.last_submit) },
@@ -64,6 +65,7 @@
     hospForm.hospcode.value = h.hospcode;
     hospForm.hospname.value = h.hospname;
     hospForm.district.value = h.district || '';
+    hospForm.hosp_type.value = h.hosp_type || '';
     hospForm.isactive.value = h.isactive ? '1' : '0';
     hospForm.scrollIntoView({ behavior: 'smooth' });
   }
@@ -110,7 +112,7 @@
     try {
       await apiFetch('/api/admin/hospitals', {
         method: 'POST',
-        body: { hospcode: hospForm.hospcode.value, hospname: hospForm.hospname.value, district: hospForm.district.value, isactive: hospForm.isactive.value },
+        body: { hospcode: hospForm.hospcode.value, hospname: hospForm.hospname.value, district: hospForm.district.value, hosp_type: hospForm.hosp_type.value, isactive: hospForm.isactive.value },
       });
       box.replaceChildren(el('div', { class: 'ok-box' }, `บันทึก ${hospForm.hospcode.value} เรียบร้อย`));
       hospForm.reset();

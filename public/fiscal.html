@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ภาพรวมปีงบประมาณ OPD Service Time | จังหวัดตรัง</title>
+  <link rel="icon" type="image/png" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="banner" href="/" style="background-image:url('/img/banner-blur.webp')">
+      <img src="/img/banner.webp" srcset="/img/banner-1086.webp 1086w, /img/banner.webp 2172w" sizes="(max-width: 1100px) 100vw, 1100px"
+        width="2172" height="724" alt="ระบบติดตามระยะเวลารอคอยผู้ป่วยนอก (OPD Service Time) โรงพยาบาลสังกัดกระทรวงสาธารณสุข จังหวัดตรัง เป้าหมาย OPD ไม่เกิน 120 นาที" fetchpriority="high">
+    </a>
+    <div class="navbar">
+      <div class="titles">
+        <h1>ภาพรวมระยะเวลารับบริการ OPD ตามปีงบประมาณ</h1>
+        <div class="sub">จังหวัดตรัง · <span id="yearSpan">ย้อนหลัง 3 ปีงบประมาณ</span> · ไม่นับ ER และ Telemedicine</div>
+      </div>
+      <nav>
+      <a href="/">Dashboard</a>
+      <a href="/fiscal.html" class="active">ภาพรวมปีงบ</a>
+      <a href="/admin.html">จัดการโรงพยาบาล</a>
+      <a href="/api-docs.html">คู่มือ API</a>
+    </nav>
+    </div>
+  </header>
+
+  <main>
+    <form class="filters" id="filters">
+      <div class="seg" id="fyButtons" role="group" aria-label="ปีงบประมาณ"></div>
+      <label>โรงพยาบาล
+        <select name="hospcode"><option value="">ทั้งจังหวัด</option></select>
+      </label>
+      <label>ช่วงเวลาที่ลงทะเบียน
+        <select name="period">
+          <option value="morning">ช่วงเช้า 05:00–16:59 น.</option>
+          <option value="all">ทั้งวัน</option>
+        </select>
+      </label>
+    </form>
+
+    <div id="loginNotice" class="notice" hidden>Dashboard นี้ต้องเข้าสู่ระบบ — กรุณาเข้าสู่ระบบที่หน้า <a href="/admin.html">จัดการโรงพยาบาล</a></div>
+    <div id="notes"></div>
+
+    <section class="kpis fiscal" id="kpis"></section>
+
+    <section class="grid">
+      <div class="card span-8">
+        <h2>เวลาเฉลี่ยแต่ละขั้นตอน <span class="fy"></span></h2>
+        <p class="desc">นาทีเฉลี่ยของ visit ที่มีข้อมูลขั้นตอนนั้น · * Lab / X-ray แสดงเพื่ออ้างอิง ซ้อนอยู่ในเวลารอ จึงไม่ได้บวกเพิ่มในเวลารวม</p>
+        <div class="chart-box"><canvas id="chSteps"></canvas></div>
+      </div>
+      <div class="card span-4">
+        <h2>สัดส่วนผู้ป่วยตามประเภท รพ. <span class="fy"></span></h2>
+        <p class="desc" id="typeDesc"></p>
+        <div class="chart-box"><canvas id="chType"></canvas></div>
+      </div>
+      <div class="card span-6">
+        <h2>จำนวนครั้งบริการ รายเดือน <span class="fy"></span></h2>
+        <div class="chart-box"><canvas id="chMonth"></canvas></div>
+      </div>
+      <div class="card span-6">
+        <h2>จำนวนครั้งบริการ รายสัปดาห์ <span class="fy"></span></h2>
+        <div class="chart-box"><canvas id="chWeek"></canvas></div>
+      </div>
+      <div class="card span-12">
+        <h2>เวลารวมเฉลี่ย รายสัปดาห์ <span class="fy"></span></h2>
+        <p class="desc">เส้นประ = เป้าหมาย 120 นาที · สัปดาห์ที่ไม่มีข้อมูลเว้นว่างไว้</p>
+        <div class="chart-box"><canvas id="chWeekAvg"></canvas></div>
+      </div>
+      <div class="card span-8">
+        <h2>แนวโน้มเวลาแต่ละขั้นตอน 3 ปีงบประมาณ</h2>
+        <p class="desc">นาทีเฉลี่ย · ปีที่ยังไม่มีข้อมูลเว้นว่างไว้</p>
+        <div class="chart-box"><canvas id="chTrend"></canvas></div>
+      </div>
+      <div class="card span-4">
+        <h2>จำนวนครั้งบริการ 3 ปีงบประมาณ</h2>
+        <p class="desc">ปีงบปัจจุบันนับถึงวันนี้</p>
+        <div class="chart-box"><canvas id="chTrendVisits"></canvas></div>
+      </div>
+      <div class="card span-12">
+        <h2>เวลาแต่ละขั้นตอนรายโรงพยาบาล <span class="fy"></span></h2>
+        <p class="desc">นาทีเฉลี่ย · "-" = รพ. ยังไม่ส่งเวลาของขั้นตอนนั้น · คลิกแถวเพื่อดูเฉพาะโรงพยาบาลนั้น</p>
+        <div class="table-wrap"><table id="tbHosp"></table></div>
+      </div>
+      <div class="card span-12">
+        <h2>ความครอบคลุมของข้อมูลย้อนหลัง</h2>
+        <p class="desc">จำนวน visit ที่ รพ. ส่งมาแล้ว (ทุกช่วงเวลา รวม ER / Telemedicine) และจำนวนวันที่มีข้อมูล · ปีที่ว่างต้องให้ รพ. ส่งย้อนหลังก่อนจึงเปรียบเทียบได้</p>
+        <div class="table-wrap"><table id="tbCoverage"></table></div>
+      </div>
+    </section>
+
+    <details class="card method">
+      <summary>วิธีคำนวณ</summary>
+      <ul>
+        <li>เวลารวม: ลงทะเบียน (หรือเวลานัด ถ้ามาก่อนนัด) ถึงขั้นตอนสุดท้าย เฉพาะ visit ที่ รพ. ส่งเวลาอย่างน้อย 1 ขั้นตอน ค่าจึงอาจต่างจากหน้า Dashboard ที่นับ visit ซึ่งไม่มีเวลาขั้นตอนเป็น 0 นาที</li>
+        <li>รอคัดกรอง: เวลาเริ่มนับ ถึงเริ่มคัดกรอง · คัดกรอง: เริ่มถึงเสร็จ · รอพบแพทย์: คัดกรองเสร็จ ถึงเริ่มพบแพทย์ครั้งแรก (รวมเวลารอผล Lab / X-ray) · พบแพทย์: รวมทุกครั้งที่ตรวจ · รับยา: ตรวจเสร็จ ถึงได้รับยา</li>
+        <li>ค่าที่เกิน 24 ชั่วโมงไม่นำมาเฉลี่ย เพราะเป็นผลตรวจข้ามวันหรือบันทึกเวลาผิด</li>
+        <li>ช่วงที่อยู่นานที่สุด: ชั่วโมงลงทะเบียนที่เวลารวมเฉลี่ยสูงสุด เฉพาะชั่วโมงที่มีผู้ป่วยอย่างน้อย 1% ของทั้งหมด</li>
+        <li>เปรียบเทียบ: ปีงบปัจจุบันใช้ปีงบก่อนเทียบกับ 30 วันล่าสุด ส่วนปีงบที่ผ่านมาแล้วใช้ปีก่อนหน้าเทียบกับทั้งปีนั้น</li>
+      </ul>
+    </details>
+  </main>
+
+  <footer>ข้อมูลส่งจากระบบ HIS ของโรงพยาบาลผ่าน API มาตรฐาน MOPH HIS Connect (Service Time) · ตามเอกสารกองบริหารการสาธารณสุข 15 ธ.ค. 2569</footer>
+
+  <script src="/vendor/chart.umd.min.js"></script>
+  <script src="/common.js"></script>
+  <script src="/fiscal.js"></script>
+</body>
+</html>
