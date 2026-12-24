@@ -1,0 +1,46 @@
+name: test
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    # รพ. ใช้ตัวส่งทั้ง Windows และ Linux จึงต้องทดสอบสคริปต์อัปเดตบนระบบจริงทั้งสองแบบ
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - if: runner.os == 'Linux'
+        run: npm ci --no-audit --no-fund && npm test
+      # Windows: ติดตั้งแบบเดียวกับ รพ. และทดสอบเฉพาะตัวส่ง
+      - if: runner.os == 'Windows'
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - if: runner.os == 'Windows'
+        run: node --test test/update.test.js test/backfill.test.js test/calc.test.js
+      - name: install-tasks.cmd
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call sender\install-tasks.cmd || exit /b 1
+          type send-opd.bat
+          call send-opd.bat --version || exit /b 1
+          type logs\send.log
+          findstr /r "^[0-9a-f][0-9a-f][0-9a-f]" logs\send.log || exit /b 1
+      # งานจริงรันด้วย SYSTEM ต้องหา node และ git เจอ และใช้ git กับโฟลเดอร์ของ user อื่นได้
+      - name: update-nightly (SYSTEM)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          schtasks /Run /TN "OPDDown\update-nightly"
+          foreach ($i in 1..30) { Start-Sleep 1; if ((Get-Content logs\update.log -Raw -ErrorAction Ignore) -match 'branch|[0-9a-f]{7}') { break } }
+          Get-Content logs\update.log -Encoding utf8
+          if ((Get-Content logs\update.log -Raw) -notmatch 'branch|[0-9a-f]{7}') { exit 1 }

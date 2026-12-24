@@ -88,8 +88,15 @@ node sender/send.js --days 7             # ส่งย้อนหลัง 7 �
 30 2 * * *       /opt/opddown/sender/update.sh >> /opt/opddown/update.log 2>&1
 ```
 
-Windows: `schtasks /create /tn "OPD-Update" /sc daily /st 02:30 /ru SYSTEM /tr "cmd /c C:\opddown\sender\update.cmd >> C:\opddown\update.log 2>&1"`
-ถ้าต้องแก้ SQL สำหรับ รพ. ให้คัดลอกเป็น `sender/local.sql` แล้วตั้ง `HIS_SQL_FILE=sender/local.sql` (ไม่ถูกเขียนทับเมื่ออัปเดต)
+Windows: รัน `C:\opddown\sender\install-tasks.cmd` ครั้งเดียว (สร้าง `send-opd.bat` และงานตั้งเวลา 3 งาน)
+
+- `sender/update.js` ทำให้ไฟล์ตรงกับ `main` เสมอ: ไฟล์ที่ถูกแก้ในเครื่องถูกสำรองที่ `backup/`, ติดตั้งจาก zip ถูกเปลี่ยนเป็น git, เวอร์ชันใหม่ที่รันไม่ได้ถูกย้อนกลับ
+- ถ้าไม่ได้ตั้งงาน 02:30 รอบส่งช่วง 20:00-06:00 จะตรวจอัปเดตให้เอง (`AUTO_UPDATE=0` เพื่อปิด)
+- เครื่องรุ่นเก่าที่อัปเดตค้าง: ดาวน์โหลด `sender/update.js` ไฟล์เดียวไปวางใน `sender/` แล้วรัน `node update.js`
+- SQL เฉพาะ รพ. ใช้ `sender/local.sql` + `HIS_SQL_FILE=sender/local.sql` (ถ้าแก้ `hosxp-xe4.sql` โดยตรง ตัวอัปเดตจะย้ายให้)
+
+ส่งย้อนหลังอัตโนมัติ: หลังได้เวอร์ชันนี้ ตัวส่งจะส่งข้อมูลตั้งแต่ 1 ธ.ค. 2569 ให้เองครั้งเดียวช่วง 20:00-06:00 หยุดแล้วทำต่อได้
+(`--backfill` = ส่งทันที, `AUTO_BACKFILL=0` = ปิด, วันเริ่มอยู่ที่ `BACKFILL_FROM` ใน `sender/backfill.js`)
 
 การ map ตาราง HOSxP → stage (อ้างอิง ER Diagram HOSxP XE v4 ในเอกสาร):
 

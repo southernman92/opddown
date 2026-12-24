@@ -6,7 +6,7 @@ const path = require('path');
 function gitVersion(dir = path.join(__dirname, '..')) {
   if (process.env.APP_VERSION) return process.env.APP_VERSION;
   try {
-    return execFileSync('git', ['-c', `safe.directory=${dir}`, 'rev-parse', '--short=7', 'HEAD'], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 })
+    return execFileSync('git', ['-c', 'safe.directory=*', 'rev-parse', '--short=7', 'HEAD'], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 })
       .toString()
       .trim();
   } catch {
