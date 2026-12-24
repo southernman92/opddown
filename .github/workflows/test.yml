@@ -33,4 +33,14 @@ jobs:
           call sender\install-tasks.cmd || exit /b 1
           type send-opd.bat
           call send-opd.bat --version || exit /b 1
-          findstr /r "^[0-9a-f][0-9a-f]*$" logs\send.log
+          type logs\send.log
+          findstr /r "^[0-9a-f][0-9a-f][0-9a-f]" logs\send.log || exit /b 1
+      # งานจริงรันด้วย SYSTEM ต้องหา node และ git เจอ และใช้ git กับโฟลเดอร์ของ user อื่นได้
+      - name: update-nightly (SYSTEM)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          schtasks /Run /TN "OPDDown\update-nightly"
+          foreach ($i in 1..30) { Start-Sleep 1; if ((Get-Content logs\update.log -Raw -ErrorAction Ignore) -match 'branch|[0-9a-f]{7}') { break } }
+          Get-Content logs\update.log -Encoding utf8
+          if ((Get-Content logs\update.log -Raw) -notmatch 'branch|[0-9a-f]{7}') { exit 1 }
