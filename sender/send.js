@@ -11,6 +11,7 @@
  *   node sender/send.js --days 7              # ส่งย้อนหลัง 7 วัน (รวมวันนี้)
  *   node sender/send.js --fy 2569             # ส่งย้อนหลังทั้งปีงบประมาณ (ควรรันนอกเวลาราชการ)
  *   node sender/send.js --from 2026-10-01 --to 2026-11-30   # ส่งย้อนหลังตามช่วงวันที่
+ *   node sender/send.js --backfill            # ส่งย้อนหลังตั้งแต่ 1 ธ.ค. 2569 เฉพาะวันที่ยังไม่ได้ส่ง ทันที (ปกติทำเองตอนกลางคืน)
  *   node sender/send.js --clinics             # ส่งทะเบียนห้องตรวจ (lib_opd_clinic) ด้วย
  *   node sender/send.js --dry-run             # แสดง JSON ไม่ส่งจริง
  *   node sender/send.js --check-doctors       # ตรวจจำนวนแพทย์ตาม provider_type_code (ไม่ส่งข้อมูล)
@@ -20,12 +21,17 @@
  *                 | ovst_service_time | service_time
  *   node sender/send.js --version             # แสดงเวอร์ชัน (commit) ของ sender
  *
+ * รอบส่งตามเวลาปกติ ช่วง 20:00-06:00 จะส่งย้อนหลังที่ค้างและตรวจอัปเดตให้เอง (ดู sender/backfill.js)
+ * ปิดได้ด้วย AUTO_BACKFILL=0 / AUTO_UPDATE=0
+ *
  * ตั้งค่าผ่าน environment หรือไฟล์ sender/.env (ดู sender/.env.example)
  */
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const { spawnSync } = require('child_process');
 const { parseSqlFile, buildPayload, chunkBySize, mergeFallbackPe, backfillDates } = require('./build');
+const { openState, allowance, runBackfill, updateDue } = require('./backfill');
 const { gitVersion } = require('../src/version');
 
 function loadEnv(file) {
@@ -45,6 +51,8 @@ function parseArgs(argv) {
     else if (argv[i] === '--to') a.to = argv[++i];
     else if (argv[i] === '--days') a.days = Math.max(1, Number(argv[++i]) || 1);
     else if (argv[i] === '--clinics') a.clinics = true;
+    else if (argv[i] === '--backfill') a.backfill = true;
+    else if (argv[i] === '--backfill-auto') a.backfillAuto = true;
     else if (argv[i] === '--dry-run') a.dryRun = true;
     else if (argv[i] === '--check-doctors') a.checkDoctors = a.dryRun = true;
     else if (argv[i] === '--check-schema') a.checkSchema = a.dryRun = true;
@@ -70,6 +78,9 @@ async function api(url, opts) {
   try {
     body = JSON.parse(text);
   } catch {
+    if (/^\s*</.test(text) && (res.ok || res.status === 404)) {
+      throw new Error(`${res.status} ปลายทางตอบเป็นหน้าเว็บ ไม่ใช่ API ตรวจ API_URL ใน sender/.env ต้องลงท้ายด้วย /api/his (ตอนนี้เรียก ${url})`);
+    }
     body = { status: res.status, message: text.slice(0, 300) };
   }
   if (!res.ok) throw new Error(`${res.status} ${body.message || ''}`.trim());
@@ -86,14 +97,29 @@ async function postJson(url, token, payload) {
   });
 }
 
+let checkUpdate = false;
+
 async function main() {
   if (process.argv.includes('--version')) return console.log(gitVersion());
   loadEnv(path.join(__dirname, '.env'));
   const args = parseArgs(process.argv.slice(2));
   const env = process.env;
   const apiUrl = (env.API_URL || 'http://localhost:3000/api/his').replace(/\/$/, '');
-  const sqlFile = env.HIS_SQL_FILE || path.join(__dirname, 'hosxp-xe4.sql');
-  const dayList = dates(args);
+  let sqlFile = env.HIS_SQL_FILE || path.join(__dirname, 'hosxp-xe4.sql');
+  if (!fs.existsSync(sqlFile)) sqlFile = path.resolve(__dirname, '..', sqlFile);
+  const onlyBackfill = Boolean(args.backfill || args.backfillAuto);
+  // รอบส่งตามเวลาปกติ (ไม่ใช่การทดสอบหรือระบุวันที่เอง)
+  const scheduled = !onlyBackfill && !args.dryRun && !args.date && !args.fy && !args.from;
+  const auto = (scheduled || args.backfillAuto) && env.AUTO_BACKFILL !== '0';
+  checkUpdate = scheduled && env.AUTO_UPDATE !== '0';
+  let state = null;
+  try {
+    if (auto || args.backfill) state = openState(`${apiUrl}|${env.HOSPCODE || ''}`, Date.now());
+  } catch (e) {
+    console.warn(`ส่งย้อนหลังอัตโนมัติไม่ได้ เขียน sender/.state ไม่ได้: ${e.message}`); // ต้องไม่กระทบการส่งปกติ
+  }
+  if (args.backfillAuto && !(state && allowance(state, Date.now()))) return;
+  const dayList = onlyBackfill ? [] : dates(args);
   const backfill = Boolean(args.fy || args.from);
   const queries = parseSqlFile(fs.readFileSync(sqlFile, 'utf8'));
 
@@ -185,12 +211,16 @@ async function main() {
           }
         }
         console.log(`${d}: ส่ง ${data.length} visit สำเร็จ ${ok} ผิดพลาด ${fail}`);
+        return { ok, fail };
+      };
+      // ส่งย้อนหลังใช้เวลานานกว่าอายุ token จึงเข้าสู่ระบบใหม่เป็นระยะ
+      const refreshToken = async () => {
+        if (token && Date.now() - tokenAt > 30 * 60000) await signIn();
       };
       const failed = [];
       for (const [i, d] of dayList.entries()) {
         try {
-          // ส่งย้อนหลังใช้เวลานานกว่าอายุ token จึงเข้าสู่ระบบใหม่เป็นระยะ
-          if (token && Date.now() - tokenAt > 30 * 60000) await signIn();
+          await refreshToken();
           if (backfill && i % 10 === 0) console.log(`[${i + 1}/${dayList.length}] กำลังส่ง ${d}`);
           if ((await sendDay(d)) === 'stop') break;
         } catch (e) {
@@ -206,11 +236,31 @@ async function main() {
         console.error(`ส่งไม่สำเร็จ ${failed.length} วัน ส่งซ้ำด้วย --date: ${failed.join(', ')}`);
         process.exitCode = 1;
       } else if (backfill && !args.dryRun) console.log(`ส่งย้อนหลังครบ ${dayList.length} วัน (${dayList[0]} ถึง ${dayList[dayList.length - 1]})`);
+      if (state && !args.dryRun && (args.backfill || allowance(state, Date.now()))) {
+        const send = async (d) => {
+          await refreshToken();
+          return sendDay(d);
+        };
+        const ok = await runBackfill(state, send, { force: args.backfill, describe: describeError }).catch((e) => {
+          console.error(`ส่งย้อนหลังไม่สำเร็จ: ${describeError(e)}`);
+          return false;
+        });
+        if (!ok && onlyBackfill) process.exitCode = 1;
+      }
     } finally {
       if (token) await api(`${apiUrl}/login/token-expire`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
     }
   } finally {
     await conn.end();
+  }
+}
+
+/** ตรวจอัปเดตแม้รอบนี้ส่งไม่สำเร็จ เพราะเวอร์ชันใหม่อาจเป็นตัวแก้ปัญหา */
+function autoUpdate() {
+  try {
+    if (checkUpdate && updateDue(Date.now())) spawnSync(process.execPath, [path.join(__dirname, 'update.js'), '--no-backfill'], { stdio: 'inherit' });
+  } catch (e) {
+    console.warn(`ตรวจอัปเดตไม่ได้: ${e.message}`);
   }
 }
 
@@ -256,7 +306,12 @@ function describeError(e) {
   return `${e.message}: ${code || c.message}${hint}`;
 }
 
-main().catch((e) => {
-  console.error('ส่งข้อมูลไม่สำเร็จ:', describeError(e));
-  process.exit(1);
-});
+main()
+  .catch((e) => {
+    console.error('ส่งข้อมูลไม่สำเร็จ:', describeError(e));
+    process.exitCode = 1;
+  })
+  .then(() => {
+    autoUpdate();
+    process.exit();
+  });

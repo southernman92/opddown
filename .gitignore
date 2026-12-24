@@ -6,3 +6,7 @@ data/
 sender/.env
 sender/local*.sql
 logs/
+sender/.state/
+send-opd.bat
+backup/
+node_modules.old/

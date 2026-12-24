@@ -1,0 +1,31 @@
+name: test
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    # รพ. ใช้ตัวส่งทั้ง Windows และ Linux จึงต้องทดสอบสคริปต์อัปเดตบนระบบจริงทั้งสองแบบ
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - name: install-tasks.cmd
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call sender\install-tasks.cmd || exit /b 1
+          type send-opd.bat
+          call send-opd.bat --version || exit /b 1
+          findstr /r "^[0-9a-f][0-9a-f]*$" logs\send.log
