@@ -13,14 +13,19 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - run: npm ci --no-audit --no-fund
-      - run: npm test
+      - if: runner.os == 'Linux'
+        run: npm ci --no-audit --no-fund && npm test
+      # Windows: ติดตั้งแบบเดียวกับ รพ. และทดสอบเฉพาะตัวส่ง
+      - if: runner.os == 'Windows'
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - if: runner.os == 'Windows'
+        run: node --test test/update.test.js test/backfill.test.js test/calc.test.js
       - name: install-tasks.cmd
         if: runner.os == 'Windows'
         shell: cmd

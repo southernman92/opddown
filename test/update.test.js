@@ -6,8 +6,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { createApp } = require('../src/app');
-const { openDb } = require('../src/db');
+const http = require('http');
+const zlib = require('zlib');
 
 const SRC = path.join(__dirname, '..');
 const WIN = process.platform === 'win32';
@@ -176,15 +176,22 @@ test('เครื่อง รพ. รุ่นปัจจุบันได�
   git(h.origin, 'add', '-A');
   git(h.origin, 'commit', '-qm', 'new', '--allow-empty');
 
-  const app = createApp({ db: openDb(':memory:'), jwtSecret: 's', adminPassword: 'pw', version: 't' });
-  const server = await new Promise((ok) => { const s = app.listen(0, '127.0.0.1', () => ok(s)); });
+  // API จำลอง (เครื่อง รพ. ไม่มี better-sqlite3 จึงรัน server จริงไม่ได้) การส่งซ้ำแล้วแทนที่ทดสอบใน fiscal.test.js
+  const saved = [];
+  const server = http.createServer((req, res) => {
+    const body = [];
+    req.on('data', (c) => body.push(c));
+    req.on('end', () => {
+      if (!req.url.startsWith('/api/his/')) return res.writeHead(404, { 'Content-Type': 'text/html' }).end('<!DOCTYPE html><pre>Cannot GET</pre>');
+      if (!req.url.endsWith('/save-service-time')) return res.end(JSON.stringify({ status: 200, token: 't' }));
+      const rows = JSON.parse(zlib.gunzipSync(Buffer.concat(body))).data;
+      saved.push(...rows.map((v) => v.vn));
+      return res.end(JSON.stringify({ result: { rows: rows.map((v) => ({ status: 200, vn: v.vn })) } }));
+    });
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   t.after(() => server.close());
-  const url = `http://127.0.0.1:${server.address().port}`;
-  const post = async (u, body, tok) => (await fetch(url + u, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` }, body: JSON.stringify(body) })).json();
-  const { token } = await post('/api/admin/login', { password: 'pw' });
-  await post('/api/admin/hospitals', { hospcode: '10001', hospname: 'ท' }, token);
-  const key = await post('/api/admin/hospitals/10001/credentials', {}, token);
-  fs.writeFileSync(h.p('sender/.env'), `API_URL=${url}/api/his\nAPI_KEY=${key.api_key}\nSECRET_KEY=${key.secret_key}\nHOSPCODE=10001\n`);
+  fs.writeFileSync(h.p('sender/.env'), `API_URL=http://127.0.0.1:${server.address().port}/api/his\nAPI_KEY=k\nSECRET_KEY=s\nHOSPCODE=10001\n`);
   fs.mkdirSync(h.p('logs'));
   if (WIN) fs.writeFileSync(h.p('send-opd.bat'), `@echo off\r\ncd /d ${h.hosp}\r\n"${process.execPath}" sender\\send.js %* >> ${h.p('logs', 'send.log')} 2>&1\r\n`);
   // ตั้งนาฬิกาของตัวส่งเป็นตี 2 ครึ่ง ของ 25 ธ.ค. 2569
@@ -209,8 +216,8 @@ test('เครื่อง รพ. รุ่นปัจจุบันได�
   assert.strictEqual(r.code, 0, r.out);
   const sendLog = () => (fs.existsSync(h.p('logs/send.log')) ? h.read('logs/send.log') : '');
   assert.match(sendLog(), /ส่งย้อนหลังครบแล้ว 24 วัน \(2026-12-01 ถึง 2026-12-24\) รวม 48 visit/, `${r.out}\n${sendLog()}`);
-  const count = async () => (await (await fetch(`${url}/api/admin/hospitals`, { headers: { Authorization: `Bearer ${token}` } })).json()).result[0].total_visits;
-  assert.strictEqual(await count(), 48);
+  assert.strictEqual(saved.length, 48);
+  assert.strictEqual(new Set(saved).size, 48);
 
   const before = sendLog().length;
   r = await update();
@@ -218,7 +225,7 @@ test('เครื่อง รพ. รุ่นปัจจุบันได�
   assert.strictEqual(sendLog().length, before); // คืนถัดไปไม่ส่งย้อนหลังอีก
   r = await run(process.execPath, [h.p('sender', 'send.js')]); // รอบปกติส่งเฉพาะวันนี้
   assert.match(r.out, /^2026-12-25: ส่ง 2 visit สำเร็จ 2 ผิดพลาด 0\s*$/);
-  assert.strictEqual(await count(), 50);
+  assert.strictEqual(saved.length, 50);
 
   fs.writeFileSync(h.p('sender/.env'), h.read('sender/.env').replace('/api/his', '/api/hi'));
   assert.match((await run(process.execPath, [h.p('sender', 'send.js')])).out, /ตรวจ API_URL ใน sender\/\.env/);
