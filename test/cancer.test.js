@@ -26,9 +26,9 @@ test('เลขบัตร อายุ และเดือน', () => {
 test('ข้อมูลที่ส่งไม่มีชื่อ HN หรือเลขบัตร และรวมคนเดียวกันที่มีหลาย HN', () => {
   const input = {
     hospcode: '11111', key: KEY, detail: true,
-    diags: [{ hn: '000123', code: 'c50.9', first_date: '2026-11-09', last_date: '2026-11-12', ipd: 0 }, { hn: '000999', code: 'C509', first_date: '2026-11-03' }, { hn: '000555', code: 'C20', first_date: '2026-11-04', ipd: 1 }, { hn: '000555', code: 'CXX', first_date: '2026-11-04' }],
-    refers: [{ hn: '000123', code: 'C50.9' }],
-    patients: [{ hn: '000123', cid: '1101700230708', sex: '2', birthday: '1970-01-01', district: '9206' }, { hn: '000999', cid: '1101700230708', sex: '2', birthday: '1970-01-01', district: '9206' }, { hn: '000555', cid: '', sex: 1, birthday: null, district: null }],
+    diags: [{ vn: 'v1', hn: '000123', code: 'c50.9', first_date: '2026-11-09', last_date: '2026-11-12', ipd: 0 }, { vn: 'v2', hn: '000999', code: 'C509', first_date: '2026-11-03' }, { vn: 'v3', hn: '000555', code: 'C20', first_date: '2026-11-04', ipd: 1 }, { vn: 'v3', hn: '000555', code: 'CXX', first_date: '2026-11-04' }],
+    refers: [{ vn: 'v1' }],
+    patients: [{ hn: '000123', cid: '1101700230708', sex: '2', birthday: '1970-01-01', district: '9206' }, { vn: 'v2', hn: '000999', cid: '1101700230708', sex: '2', birthday: '1970-01-01', district: '9206' }, { hn: '000555', cid: '', sex: 1, birthday: null, district: null }],
   };
   const rows = buildRows(input);
   assert.deepStrictEqual(rows.map(({ pid, ...r }) => r), [

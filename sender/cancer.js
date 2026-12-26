@@ -7,7 +7,8 @@
  *  - ส่งทีละเดือน: ทุกคืนส่ง 3 เดือนล่าสุดใหม่ แล้วไล่ส่งประวัติเดิมย้อนหลังจนครบ
  *    (เดือนก่อน count_from ส่งเฉพาะรหัสลับ รหัสโรค และวันที่ เพื่อใช้ตัดคนที่ไม่ใช่รายใหม่)
  *
- *   node sender/cancer.js --dry-run [--month 2026-11]   # แสดงสิ่งที่จะส่ง ไม่ส่งจริง
+ *   node sender/cancer.js --check                       # ตรวจตารางและภาระของคำสั่ง ไม่อ่านข้อมูลผู้ป่วย ไม่ส่งข้อมูล
+ *   node sender/cancer.js --dry-run [--month 2026-11]   # นับสิ่งที่จะส่ง ไม่ส่งจริง (เพิ่ม --sample เพื่อดูตัวอย่างข้อมูล)
  *   node sender/cancer.js --month 2026-11               # ส่งเดือนที่ระบุทันที
  *   node sender/cancer.js                               # ส่ง 3 เดือนล่าสุดและประวัติที่ค้างทันที
  *   --auto = เรียกจาก send.js ตามรอบเวลา (ทำงานเองช่วง 20:00-06:00)
@@ -29,6 +30,7 @@ const STATE_FILE = path.join(__dirname, '.state', 'cancer.json');
 const HINT = 'ตรวจ CANCER_API_URL ใน sender/.env เช่น https://trangcancer.tro.moph.go.th';
 
 const thaiMonth = (now) => new Date(now + 7 * HOUR).toISOString().slice(0, 7);
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const lastDay = (month) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).toISOString().slice(0, 10);
 
 /** เดือนทั้งหมดจากใหม่ไปเก่า */
@@ -65,7 +67,7 @@ function ageAt(birthday, date) {
 function buildRows({ diags, refers, patients, hospcode, key, detail }) {
   const people = new Map(patients.map((p) => [String(p.hn), p]));
   const norm = (c) => String(c || '').trim().toUpperCase().replace(/\./g, '');
-  const referred = new Set(refers.map((r) => `${r.hn}|${norm(r.code)}`));
+  const referred = new Set(refers.map((r) => String(r.vn)));
   const out = new Map();
   for (const d of diags) {
     const code = norm(d.code);
@@ -88,7 +90,7 @@ function buildRows({ diags, refers, patients, hospcode, key, detail }) {
       const last = String(d.last_date || date).slice(0, 10);
       if (!row.last_date || last > row.last_date) row.last_date = last;
       row.ipd = Boolean(row.ipd || Number(d.ipd));
-      row.referred = Boolean(row.referred || referred.has(`${hn}|${code}`));
+      row.referred = Boolean(row.referred || referred.has(String(d.vn)));
     }
     out.set(k, row);
   }
@@ -163,16 +165,38 @@ async function run({ state, save }, months, todo, sendMonth, { now = Date.now, p
   return failed === 0;
 }
 
+/** ตรวจความพร้อมด้วย EXPLAIN: บอกว่าตารางครบและใช้ index หรือไม่ โดยไม่อ่านข้อมูลผู้ป่วย */
+async function checkDb(conn, sql) {
+  const [[v]] = await conn.query('SELECT VERSION() AS v');
+  console.log(`ฐานข้อมูลรุ่น ${v.v}`);
+  const [tables] = await conn.query("SELECT table_name AS t, engine AS e, table_rows AS n FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('ovst', 'ovstdiag', 'ipt', 'iptdiag', 'referout', 'patient')");
+  for (const t of tables) console.log(`  ${t.t}: ${t.e} ประมาณ ${Number(t.n).toLocaleString('en-US')} แถว`);
+  const p = { from: '2026-11-02', to: '2026-11-02', hns: ['0', '1'], vns: ['0', '1'] };
+  let ok = true;
+  for (const name of ['opd', 'ipd', 'refer', 'patients']) {
+    try {
+      const [rows] = await conn.query(`EXPLAIN ${sql[name]}`, p);
+      const plan = rows.map((r) => `${r.table || '-'} ${r.type === 'ALL' ? '!!อ่านทั้งตาราง' : `index ${r.key || '-'}`} ~${r.rows ?? '-'} แถว`);
+      console.log(`${rows.some((r) => r.type === 'ALL') ? '!!' : 'OK'} ${name}: ${plan.join(' | ')}`);
+    } catch (e) {
+      ok = false;
+      console.log(`ผิดพลาด ${name}: ${e.message}`);
+    }
+  }
+  if (!ok) process.exitCode = 1;
+}
+
 async function main() {
   loadEnv(path.join(__dirname, '.env'));
   const env = process.env;
   const argv = process.argv.slice(2);
   const auto = argv.includes('--auto');
-  const dryRun = argv.includes('--dry-run');
+  const check = argv.includes('--check');
+  const dryRun = check || argv.includes('--dry-run');
   const only = argv.includes('--month') ? argv[argv.indexOf('--month') + 1] || '' : null;
   if (only !== null && !/^20\d\d-(0[1-9]|1[0-2])$/.test(only)) throw new Error('--month ต้องเป็นเดือน ค.ศ. รูปแบบ YYYY-MM');
   if (auto && !env.CANCER_API_URL) return;
-  const key = env.CANCER_ID_KEY || '';
+  const key = env.CANCER_ID_KEY || (dryRun ? crypto.randomBytes(32).toString('hex') : ''); // ทดสอบได้ก่อนได้รับคีย์จริง
   if (!/^[0-9a-f]{64}$/.test(key)) throw new Error('CANCER_ID_KEY ใน sender/.env ไม่ถูกต้อง ต้องเป็นค่า 64 ตัวอักษรที่ สสจ. ให้');
   if (!dryRun) for (const k of ['CANCER_API_URL', 'CANCER_API_KEY', 'CANCER_SECRET_KEY']) if (!env[k]) throw new Error(`ยังไม่ได้ตั้ง ${k} ใน sender/.env`);
   const base = (env.CANCER_API_URL || '').replace(/\/$/, '');
@@ -200,34 +224,48 @@ async function main() {
       charset: 'utf8mb4',
     });
     const query = async (name, p) => (await conn.query(sql[name], p))[0];
+    // หยุดคำสั่งที่นานเกิน 30 วินาทีเอง (MariaDB / MySQL 5.7+ ; รุ่นเก่ากว่านี้ไม่มีตัวเลือกนี้)
+    for (const q of ['SET SESSION max_statement_time = 30', 'SET SESSION max_execution_time = 30000']) await conn.query(q).catch(() => {});
+    if (check) return await checkDb(conn, sql);
     const hospcode = env.HOSPCODE || String((await query('hospcode'))[0].hospcode);
     const headers = { 'x-api-key': env.CANCER_API_KEY, 'x-secret-key': env.CANCER_SECRET_KEY, 'x-hospcode': hospcode, 'x-id-key-check': keyCheck(key), 'x-sender-version': gitVersion() };
     // ตรวจรหัสเชื่อมต่อก่อนอ่านข้อมูลผู้ป่วย
     const countFrom = dryRun ? '2026-01-01' : (await api(`${base}/api/agent/hello`, { headers }, HINT)).count_from;
 
+    const inChunks = async (name, param, list) => {
+      const ids = [...new Set(list)];
+      const out = [];
+      for (let i = 0; i < ids.length; i += 500) out.push(...(await query(name, { [param]: ids.slice(i, i + 500) })));
+      return out;
+    };
     const readMonth = async (month) => {
-      const p = { from: `${month}-01`, to: lastDay(month) };
       const detail = month >= countFrom.slice(0, 7);
-      const diags = [...(await query('opd', p)), ...(await query('ipd', p))];
+      const diags = [];
+      for (let i = 1; i <= Number(lastDay(month).slice(8)); i++) {
+        const day = `${month}-${String(i).padStart(2, '0')}`;
+        diags.push(...(await query('opd', { from: day, to: day })));
+        await sleep(50);
+      }
+      diags.push(...(await query('ipd', { from: `${month}-01`, to: lastDay(month) })));
       let refers = [];
       if (detail && diags.length) {
-        refers = await query('refer', p).catch((e) => {
+        try {
+          refers = await inChunks('refer', 'vns', diags.map((d) => String(d.vn)));
+        } catch (e) {
           console.warn(`มะเร็ง ${month}: อ่านข้อมูลส่งต่อไม่ได้ (ส่งข้อมูลอื่นต่อ): ${e.message}`);
-          return [];
-        });
+        }
       }
-      const hns = [...new Set(diags.map((d) => String(d.hn)))];
-      const patients = [];
-      for (let i = 0; i < hns.length; i += 500) patients.push(...(await query('patients', { hns: hns.slice(i, i + 500) })));
+      const patients = await inChunks('patients', 'hns', diags.map((d) => String(d.hn)));
       return buildRows({ diags, refers, patients, hospcode, key, detail });
     };
     const current = thaiMonth(Date.now());
     if (dryRun) {
       const month = only || current;
+      const t0 = Date.now();
       const rows = await readMonth(month);
       const n = (f) => rows.filter(f).length;
-      console.log(`รพ. ${hospcode} เดือน ${month}: ${rows.length} รายการ จาก ${new Set(rows.map((r) => r.pid)).size} คน (ไม่มีเลขบัตรที่ใช้ได้ ${n((r) => !r.matchable)} · ไม่ทราบอำเภอ ${n((r) => !r.district)} · ผู้ป่วยใน ${n((r) => r.ipd)} · พบรหัสวันเดียวในเดือนนี้ ${n((r) => !r.ipd && r.last_date === r.first_date)} · ส่งต่อ ${n((r) => r.referred)})`);
-      console.log('ตัวอย่างข้อมูลที่จะส่ง:', JSON.stringify(rows.slice(0, 2), null, 2));
+      console.log(`รพ. ${hospcode} เดือน ${month}: ${rows.length} รายการ จาก ${new Set(rows.map((r) => r.pid)).size} คน (ไม่มีเลขบัตรที่ใช้ได้ ${n((r) => !r.matchable)} · ไม่ทราบอำเภอ ${n((r) => !r.district)} · ผู้ป่วยใน ${n((r) => r.ipd)} · พบรหัสวันเดียวในเดือนนี้ ${n((r) => !r.ipd && r.last_date === r.first_date)} · ส่งต่อ ${n((r) => r.referred)}) ใช้เวลา ${((Date.now() - t0) / 1000).toFixed(1)} วินาที`);
+      if (argv.includes('--sample')) console.log('ตัวอย่างข้อมูลที่จะส่ง:', JSON.stringify(rows.slice(0, 2), null, 2));
       return;
     }
     const sendMonth = async (month, historyDone) => {
