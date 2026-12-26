@@ -1,0 +1,257 @@
+#!/usr/bin/env node
+'use strict';
+/**
+ * ส่งข้อมูลผู้ป่วยมะเร็ง (ICD-10 C00-C97) ไประบบข้อมูลผู้ป่วยมะเร็ง จังหวัดตรัง
+ *  - ทำงานเฉพาะ รพ. ที่ตั้ง CANCER_API_URL ใน sender/.env
+ *  - ไม่ส่งชื่อ HN หรือเลขบัตรประชาชน: แปลงเลขบัตรเป็นรหัสลับ (HMAC-SHA256 ด้วย CANCER_ID_KEY) ในเครื่องนี้ก่อน
+ *  - ส่งทีละเดือน: ทุกคืนส่ง 3 เดือนล่าสุดใหม่ แล้วไล่ส่งประวัติเดิมย้อนหลังจนครบ
+ *    (เดือนก่อน count_from ส่งเฉพาะรหัสลับ รหัสโรค และวันที่ เพื่อใช้ตัดคนที่ไม่ใช่รายใหม่)
+ *
+ *   node sender/cancer.js --dry-run [--month 2026-11]   # แสดงสิ่งที่จะส่ง ไม่ส่งจริง
+ *   node sender/cancer.js --month 2026-11               # ส่งเดือนที่ระบุทันที
+ *   node sender/cancer.js                               # ส่ง 3 เดือนล่าสุดและประวัติที่ค้างทันที
+ *   --auto = เรียกจาก send.js ตามรอบเวลา (ทำงานเองช่วง 20:00-06:00)
+ */
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { parseSqlFile } = require('./build');
+const { loadEnv, api, postJson, describeError } = require('./common');
+const { inWindow, acquireLock } = require('./backfill');
+const { gitVersion } = require('../src/version');
+
+const HOUR = 3600000;
+const REFRESH_MONTHS = 3;
+const REFRESH_EVERY = 20 * HOUR;
+const PATIENCE = 72 * HOUR;
+const BUDGET = 1.25 * HOUR; // รอบ 01:00 ต้องจบก่อนงานอัปเดต 02:30
+const STATE_FILE = path.join(__dirname, '.state', 'cancer.json');
+const HINT = 'ตรวจ CANCER_API_URL ใน sender/.env เช่น https://trangcancer.tro.moph.go.th';
+
+const thaiMonth = (now) => new Date(now + 7 * HOUR).toISOString().slice(0, 7);
+const lastDay = (month) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).toISOString().slice(0, 10);
+
+/** เดือนทั้งหมดจากใหม่ไปเก่า */
+function monthsBack(from, to) {
+  const out = [];
+  let [y, m] = to.split('-').map(Number);
+  for (;;) {
+    const k = `${y}-${String(m).padStart(2, '0')}`;
+    if (k < from) return out;
+    out.push(k);
+    if (--m === 0) { m = 12; y--; }
+  }
+}
+
+/** เลขบัตรประชาชนที่ใช้เทียบคนข้าม รพ. ได้ (13 หลัก หลักตรวจสอบถูก และไม่ใช่เลขสมมติ เช่น 1111111111119) */
+function validCid(v) {
+  const c = String(v || '').replace(/[\s-]/g, '');
+  if (!/^\d{13}$/.test(c) || /^(\d)\1{11}/.test(c)) return null;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(c[i]) * (13 - i);
+  return (11 - (sum % 11)) % 10 === Number(c[12]) ? c : null;
+}
+
+const hmac = (key, text) => crypto.createHmac('sha256', key).update(text).digest('hex');
+const keyCheck = (key) => hmac(key, 'trangcancer-id-key-check').slice(0, 16);
+
+function ageAt(birthday, date) {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(birthday || '')) return null;
+  const a = Number(date.slice(0, 4)) - Number(birthday.slice(0, 4)) - (date.slice(5, 10) < birthday.slice(5, 10) ? 1 : 0);
+  return a >= 0 && a <= 130 ? a : null;
+}
+
+/** รวมผล OPD/IPD ของหนึ่งเดือนเป็นข้อมูลที่ไม่มีชื่อ HN หรือเลขบัตร */
+function buildRows({ diags, refers, patients, hospcode, key, detail }) {
+  const people = new Map(patients.map((p) => [String(p.hn), p]));
+  const norm = (c) => String(c || '').trim().toUpperCase().replace(/\./g, '');
+  const referred = new Set(refers.map((r) => `${r.hn}|${norm(r.code)}`));
+  const out = new Map();
+  for (const d of diags) {
+    const code = norm(d.code);
+    const date = String(d.first_date || '').slice(0, 10);
+    if (!/^C\d{2}/.test(code) || !/^[12]\d{3}-\d{2}-\d{2}$/.test(date)) continue;
+    const hn = String(d.hn);
+    const p = people.get(hn) || {};
+    const cid = validCid(p.cid);
+    const pid = hmac(key, cid ? `cid:${cid}` : `hn:${hospcode}:${hn}`);
+    const k = `${pid}|${code}`;
+    const old = out.get(k);
+    if (old && old.first_date <= date) {
+      if (detail && referred.has(`${hn}|${code}`)) old.referred = true;
+      continue;
+    }
+    const row = { pid, code, first_date: date, matchable: Boolean(cid) };
+    if (detail) {
+      row.sex = p.sex === null || p.sex === undefined ? null : String(p.sex);
+      row.age = ageAt(p.birthday, date);
+      row.district = /^\d{4}$/.test(p.district || '') ? p.district : null;
+      row.referred = referred.has(`${hn}|${code}`) || Boolean(old && old.referred);
+    }
+    out.set(k, row);
+  }
+  return [...out.values()];
+}
+
+/**
+ * งานของรอบนี้ { refresh, history } = จำนวนเดือนประวัติเดิมที่ส่งได้  หรือ null ถ้ายังไม่ถึงเวลา
+ * กลางวันจะทำเฉพาะเครื่องที่ปิดกลางคืนติดกันเกิน 3 วัน โดยทยอยรอบละ 1 เดือน
+ */
+function plan(state, now, auto) {
+  if (!auto) return { refresh: true, history: Infinity };
+  const refresh = now - (state.refreshedAt || 0) > REFRESH_EVERY;
+  const pending = !state.historyDone;
+  if (inWindow(now)) return refresh || pending ? { refresh, history: Infinity } : null;
+  if (now - state.lastNight <= PATIENCE || !(refresh || pending)) return null;
+  return { refresh, history: 1 };
+}
+
+function openState(target, now, file = STATE_FILE) {
+  let all = {};
+  try {
+    all = JSON.parse(fs.readFileSync(file, 'utf8')) || {};
+  } catch {
+    /* ยังไม่มีไฟล์ หรือไฟล์เสีย: เริ่มใหม่ (ส่งซ้ำแทนที่ของเดิม ไม่เกิดข้อมูลซ้ำ) */
+  }
+  const state = all[target] || { lastNight: now, refreshedAt: 0, done: [], historyDone: false };
+  const save = () => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify({ ...all, [target]: state }, null, 1));
+    fs.renameSync(`${file}.tmp`, file);
+  };
+  return { state, save };
+}
+
+/**
+ * @param months   ทุกเดือนจากใหม่ไปเก่า
+ * @param sendMonth async (เดือน, ประวัติครบหรือยังเมื่อส่งเดือนนี้เสร็จ) => จำนวนรายการ
+ */
+async function run({ state, save }, months, todo, sendMonth, { now = Date.now, pause = 500, touch = () => {}, log = console.log } = {}) {
+  const started = now();
+  const recent = months.slice(0, REFRESH_MONTHS);
+  const missing = () => months.filter((m) => !state.done.includes(m));
+  const older = missing().filter((m) => !recent.includes(m));
+  const queue = [...(todo.refresh ? recent : []), ...(todo.history === Infinity ? older : older.slice(0, todo.history))];
+  let sent = 0;
+  let failed = 0;
+  let streak = 0;
+  for (const m of queue) {
+    if (now() - started > BUDGET) break;
+    touch();
+    try {
+      const n = await sendMonth(m, missing().every((x) => x === m));
+      if (!state.done.includes(m)) state.done.push(m);
+      state.historyDone = !missing().length;
+      sent++;
+      streak = 0;
+      save();
+      if (recent.includes(m)) log(`มะเร็ง ${m}: ส่ง ${n} รายการ`);
+    } catch (e) {
+      failed++;
+      log(`มะเร็ง ${m}: ส่งไม่สำเร็จ จะลองใหม่รอบถัดไป: ${describeError(e)}`);
+      if (e.fatal || ++streak >= 3) break;
+    }
+    await new Promise((ok) => setTimeout(ok, pause)); // ลดภาระฐานข้อมูล HIS
+  }
+  if (todo.refresh && !failed) state.refreshedAt = started;
+  if (inWindow(started)) state.lastNight = started;
+  save();
+  const left = missing().length;
+  log(`มะเร็ง: รอบนี้ส่ง ${sent} เดือน ${left ? `เหลือประวัติเดิม ${left} เดือน จะทำต่อเองรอบถัดไป` : 'ประวัติเดิมครบแล้ว'}`);
+  return failed === 0;
+}
+
+async function main() {
+  loadEnv(path.join(__dirname, '.env'));
+  const env = process.env;
+  const argv = process.argv.slice(2);
+  const auto = argv.includes('--auto');
+  const dryRun = argv.includes('--dry-run');
+  const only = argv.includes('--month') ? argv[argv.indexOf('--month') + 1] || '' : null;
+  if (only !== null && !/^20\d\d-(0[1-9]|1[0-2])$/.test(only)) throw new Error('--month ต้องเป็นเดือน ค.ศ. รูปแบบ YYYY-MM');
+  if (auto && !env.CANCER_API_URL) return;
+  const key = env.CANCER_ID_KEY || '';
+  if (!/^[0-9a-f]{64}$/.test(key)) throw new Error('CANCER_ID_KEY ใน sender/.env ไม่ถูกต้อง ต้องเป็นค่า 64 ตัวอักษรที่ สสจ. ให้');
+  if (!dryRun) for (const k of ['CANCER_API_URL', 'CANCER_API_KEY', 'CANCER_SECRET_KEY']) if (!env[k]) throw new Error(`ยังไม่ได้ตั้ง ${k} ใน sender/.env`);
+  const base = (env.CANCER_API_URL || '').replace(/\/$/, '');
+  if (!dryRun && !/^https:\/\//.test(base) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(base)) throw new Error('CANCER_API_URL ต้องขึ้นต้นด้วย https://');
+
+  const st = openState(`${base}|${env.HOSPCODE || ''}`, Date.now());
+  const todo = plan(st.state, Date.now(), auto);
+  if (!dryRun && !only) st.save(); // จำเวลาเริ่มไว้นับเครื่องที่ปิดกลางคืน
+  if (!todo) return;
+  const lock = dryRun ? null : acquireLock();
+  if (!dryRun && !lock) return void console.log('มะเร็ง: กำลังส่งข้อมูลย้อนหลังรอบอื่นอยู่ ข้ามรอบนี้');
+
+  let conn;
+  try {
+    const sqlFile = env.CANCER_SQL_FILE ? path.resolve(__dirname, '..', env.CANCER_SQL_FILE) : path.join(__dirname, 'cancer.sql');
+    const sql = parseSqlFile(fs.readFileSync(sqlFile, 'utf8'));
+    conn = await require('mysql2/promise').createConnection({
+      host: env.HIS_DB_HOST || '127.0.0.1',
+      port: Number(env.HIS_DB_PORT || 3306),
+      user: env.HIS_DB_USER,
+      password: env.HIS_DB_PASSWORD,
+      database: env.HIS_DB_NAME || 'hos',
+      namedPlaceholders: true,
+      dateStrings: true,
+      charset: 'utf8mb4',
+    });
+    const query = async (name, p) => (await conn.query(sql[name], p))[0];
+    const hospcode = env.HOSPCODE || String((await query('hospcode'))[0].hospcode);
+    const headers = { 'x-api-key': env.CANCER_API_KEY, 'x-secret-key': env.CANCER_SECRET_KEY, 'x-hospcode': hospcode, 'x-id-key-check': keyCheck(key), 'x-sender-version': gitVersion() };
+    // ตรวจรหัสเชื่อมต่อก่อนอ่านข้อมูลผู้ป่วย
+    const countFrom = dryRun ? '2026-10-01' : (await api(`${base}/api/agent/hello`, { headers }, HINT)).count_from;
+
+    const readMonth = async (month) => {
+      const p = { from: `${month}-01`, to: lastDay(month) };
+      const detail = month >= countFrom.slice(0, 7);
+      const diags = [...(await query('opd', p)), ...(await query('ipd', p))];
+      let refers = [];
+      if (detail && diags.length) {
+        refers = await query('refer', p).catch((e) => {
+          console.warn(`มะเร็ง ${month}: อ่านข้อมูลส่งต่อไม่ได้ (ส่งข้อมูลอื่นต่อ): ${e.message}`);
+          return [];
+        });
+      }
+      const hns = [...new Set(diags.map((d) => String(d.hn)))];
+      const patients = [];
+      for (let i = 0; i < hns.length; i += 500) patients.push(...(await query('patients', { hns: hns.slice(i, i + 500) })));
+      return buildRows({ diags, refers, patients, hospcode, key, detail });
+    };
+    const current = thaiMonth(Date.now());
+    if (dryRun) {
+      const month = only || current;
+      const rows = await readMonth(month);
+      const n = (f) => rows.filter(f).length;
+      console.log(`รพ. ${hospcode} เดือน ${month}: ${rows.length} รายการ จาก ${new Set(rows.map((r) => r.pid)).size} คน (ไม่มีเลขบัตรที่ใช้ได้ ${n((r) => !r.matchable)} · ไม่ทราบอำเภอ ${n((r) => !r.district)} · ส่งต่อ ${n((r) => r.referred)})`);
+      console.log('ตัวอย่างข้อมูลที่จะส่ง:', JSON.stringify(rows.slice(0, 2), null, 2));
+      return;
+    }
+    const sendMonth = async (month, historyDone) => {
+      const rows = await readMonth(month);
+      const r = await postJson(`${base}/api/agent/month`, headers, { period: month, rows, history_done: historyDone }, HINT);
+      if (r.rejected) console.warn(`มะเร็ง ${month}: ปลายทางไม่รับ ${r.rejected} รายการ (รหัสโรคไม่ถูกรูปแบบ)`);
+      return r.saved;
+    };
+    if (only) {
+      console.log(`มะเร็ง ${only}: ส่ง ${await sendMonth(only, st.state.historyDone)} รายการ`);
+      return;
+    }
+    const start = (await query('history_start'))[0].d;
+    if (!start) throw new Error('ไม่พบข้อมูล visit ในตาราง ovst ตรวจ HIS_DB_NAME');
+    if (!(await run(st, monthsBack(String(start).slice(0, 7), current), todo, sendMonth, { touch: lock.touch }))) process.exitCode = 1;
+  } finally {
+    if (conn) await conn.end().catch(() => {});
+    if (lock) lock.release();
+  }
+}
+
+if (require.main === module) {
+  main().catch((e) => {
+    console.error('ส่งข้อมูลมะเร็งไม่สำเร็จ:', describeError(e));
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { monthsBack, lastDay, validCid, ageAt, keyCheck, buildRows, plan, openState, run };

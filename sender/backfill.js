@@ -159,4 +159,4 @@ function updateDue(now, dir = STATE_DIR) {
   return age === null || age > (inWindow(now) ? 20 * HOUR : PATIENCE);
 }
 
-module.exports = { BACKFILL_FROM, inWindow, openState, pendingDays, allowance, runBackfill, updateDue };
+module.exports = { BACKFILL_FROM, inWindow, acquireLock, openState, pendingDays, allowance, runBackfill, updateDue };
