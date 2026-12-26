@@ -11,7 +11,7 @@ SELECT hospitalcode AS hospcode FROM opdconfig LIMIT 1;
 SELECT MIN(vstdate) AS d FROM ovst WHERE vstdate >= '2000-01-01';
 
 -- name: opd
-SELECT o.hn, d.icd10 AS code, MIN(o.vstdate) AS first_date
+SELECT o.hn, d.icd10 AS code, MIN(o.vstdate) AS first_date, MAX(o.vstdate) AS last_date, 0 AS ipd
 FROM ovst o
 JOIN ovstdiag d ON d.vn = o.vn
 WHERE o.vstdate BETWEEN :from AND :to AND d.icd10 LIKE 'C%'
@@ -19,7 +19,7 @@ GROUP BY o.hn, d.icd10;
 
 -- name: ipd
 -- รหัสผู้ป่วยในมักลงหลังจำหน่าย จึงเลือกตามวันจำหน่าย แต่ใช้วันรับไว้เป็นวันที่พบ
-SELECT i.hn, d.icd10 AS code, MIN(i.regdate) AS first_date
+SELECT i.hn, d.icd10 AS code, MIN(i.regdate) AS first_date, MAX(i.regdate) AS last_date, 1 AS ipd
 FROM ipt i
 JOIN iptdiag d ON d.an = i.an
 WHERE i.dchdate BETWEEN :from AND :to AND d.icd10 LIKE 'C%'

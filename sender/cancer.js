@@ -76,17 +76,19 @@ function buildRows({ diags, refers, patients, hospcode, key, detail }) {
     const cid = validCid(p.cid);
     const pid = hmac(key, cid ? `cid:${cid}` : `hn:${hospcode}:${hn}`);
     const k = `${pid}|${code}`;
-    const old = out.get(k);
-    if (old && old.first_date <= date) {
-      if (detail && referred.has(`${hn}|${code}`)) old.referred = true;
-      continue;
-    }
-    const row = { pid, code, first_date: date, matchable: Boolean(cid) };
+    const row = out.get(k) || { pid, code, first_date: date, matchable: Boolean(cid) };
+    const isFirst = !out.has(k) || date < row.first_date;
+    if (isFirst) row.first_date = date;
     if (detail) {
-      row.sex = p.sex === null || p.sex === undefined ? null : String(p.sex);
-      row.age = ageAt(p.birthday, date);
-      row.district = /^\d{4}$/.test(p.district || '') ? p.district : null;
-      row.referred = referred.has(`${hn}|${code}`) || Boolean(old && old.referred);
+      if (isFirst) {
+        row.sex = p.sex === null || p.sex === undefined ? null : String(p.sex);
+        row.age = ageAt(p.birthday, date);
+        row.district = /^\d{4}$/.test(p.district || '') ? p.district : null;
+      }
+      const last = String(d.last_date || date).slice(0, 10);
+      if (!row.last_date || last > row.last_date) row.last_date = last;
+      row.ipd = Boolean(row.ipd || Number(d.ipd));
+      row.referred = Boolean(row.referred || referred.has(`${hn}|${code}`));
     }
     out.set(k, row);
   }
@@ -201,7 +203,7 @@ async function main() {
     const hospcode = env.HOSPCODE || String((await query('hospcode'))[0].hospcode);
     const headers = { 'x-api-key': env.CANCER_API_KEY, 'x-secret-key': env.CANCER_SECRET_KEY, 'x-hospcode': hospcode, 'x-id-key-check': keyCheck(key), 'x-sender-version': gitVersion() };
     // ตรวจรหัสเชื่อมต่อก่อนอ่านข้อมูลผู้ป่วย
-    const countFrom = dryRun ? '2026-10-01' : (await api(`${base}/api/agent/hello`, { headers }, HINT)).count_from;
+    const countFrom = dryRun ? '2026-01-01' : (await api(`${base}/api/agent/hello`, { headers }, HINT)).count_from;
 
     const readMonth = async (month) => {
       const p = { from: `${month}-01`, to: lastDay(month) };
@@ -224,7 +226,7 @@ async function main() {
       const month = only || current;
       const rows = await readMonth(month);
       const n = (f) => rows.filter(f).length;
-      console.log(`รพ. ${hospcode} เดือน ${month}: ${rows.length} รายการ จาก ${new Set(rows.map((r) => r.pid)).size} คน (ไม่มีเลขบัตรที่ใช้ได้ ${n((r) => !r.matchable)} · ไม่ทราบอำเภอ ${n((r) => !r.district)} · ส่งต่อ ${n((r) => r.referred)})`);
+      console.log(`รพ. ${hospcode} เดือน ${month}: ${rows.length} รายการ จาก ${new Set(rows.map((r) => r.pid)).size} คน (ไม่มีเลขบัตรที่ใช้ได้ ${n((r) => !r.matchable)} · ไม่ทราบอำเภอ ${n((r) => !r.district)} · ผู้ป่วยใน ${n((r) => r.ipd)} · พบรหัสวันเดียวในเดือนนี้ ${n((r) => !r.ipd && r.last_date === r.first_date)} · ส่งต่อ ${n((r) => r.referred)})`);
       console.log('ตัวอย่างข้อมูลที่จะส่ง:', JSON.stringify(rows.slice(0, 2), null, 2));
       return;
     }
