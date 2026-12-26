@@ -11,7 +11,7 @@
  *   node sender/send.js --days 7              # ส่งย้อนหลัง 7 วัน (รวมวันนี้)
  *   node sender/send.js --fy 2569             # ส่งย้อนหลังทั้งปีงบประมาณ (ควรรันนอกเวลาราชการ)
  *   node sender/send.js --from 2026-10-01 --to 2026-11-30   # ส่งย้อนหลังตามช่วงวันที่
- *   node sender/send.js --backfill            # ส่งย้อนหลังตั้งแต่ 1 ธ.ค. 2569 เฉพาะวันที่ยังไม่ได้ส่ง ทันที (ปกติทำเองตอนกลางคืน)
+ *   node sender/send.js --backfill            # ส่งย้อนหลังตั้งแต่ 1 ต.ค. 2569 เฉพาะวันที่ยังไม่ได้ส่ง ทันที (ปกติทำเองตอนกลางคืน)
  *   node sender/send.js --clinics             # ส่งทะเบียนห้องตรวจ (lib_opd_clinic) ด้วย
  *   node sender/send.js --dry-run             # แสดง JSON ไม่ส่งจริง
  *   node sender/send.js --check-doctors       # ตรวจจำนวนแพทย์ตาม provider_type_code (ไม่ส่งข้อมูล)

@@ -163,7 +163,7 @@ test('update.cmd ใหม่รับช่วงต่อจาก update.cmd 
 });
 
 /** อัปเดตจากเวอร์ชันที่ รพ. ใช้อยู่จริง ผ่านสคริปต์เดิมของเวอร์ชันนั้น แล้วต้องเริ่มส่งย้อนหลังได้ */
-test('เครื่อง รพ. รุ่นปัจจุบันได้เวอร์ชันนี้ผ่านสคริปต์เดิม และส่งย้อนหลังตั้งแต่ 1 ธ.ค. ครั้งเดียว', async (t) => {
+test('เครื่อง รพ. รุ่นปัจจุบันได้เวอร์ชันนี้ผ่านสคริปต์เดิม และส่งย้อนหลังตั้งแต่ 1 ต.ค. ครั้งเดียว', async (t) => {
   if (spawnSync('git', ['cat-file', '-e', `${OLD_UPDATER}^{commit}`], { cwd: SRC }).status !== 0) return t.skip('ไม่มีประวัติ git');
   const h = setup();
   fs.rmSync(h.origin, { recursive: true, force: true });
@@ -215,9 +215,9 @@ test('เครื่อง รพ. รุ่นปัจจุบันได�
   if (!WIN) r = await update();
   assert.strictEqual(r.code, 0, r.out);
   const sendLog = () => (fs.existsSync(h.p('logs/send.log')) ? h.read('logs/send.log') : '');
-  assert.match(sendLog(), /ส่งย้อนหลังครบแล้ว 24 วัน \(2026-12-01 ถึง 2026-12-24\) รวม 48 visit/, `${r.out}\n${sendLog()}`);
-  assert.strictEqual(saved.length, 48);
-  assert.strictEqual(new Set(saved).size, 48);
+  assert.match(sendLog(), /ส่งย้อนหลังครบแล้ว 85 วัน \(2026-10-01 ถึง 2026-12-24\) รวม 170 visit/, `${r.out}\n${sendLog()}`);
+  assert.strictEqual(saved.length, 170);
+  assert.strictEqual(new Set(saved).size, 170);
 
   const before = sendLog().length;
   r = await update();
@@ -225,7 +225,7 @@ test('เครื่อง รพ. รุ่นปัจจุบันได�
   assert.strictEqual(sendLog().length, before); // คืนถัดไปไม่ส่งย้อนหลังอีก
   r = await run(process.execPath, [h.p('sender', 'send.js')]); // รอบปกติส่งเฉพาะวันนี้
   assert.match(r.out, /^2026-12-25: ส่ง 2 visit สำเร็จ 2 ผิดพลาด 0\s*$/);
-  assert.strictEqual(saved.length, 50);
+  assert.strictEqual(saved.length, 172);
 
   fs.writeFileSync(h.p('sender/.env'), h.read('sender/.env').replace('/api/his', '/api/hi'));
   assert.match((await run(process.execPath, [h.p('sender', 'send.js')])).out, /ตรวจ API_URL ใน sender\/\.env/);
