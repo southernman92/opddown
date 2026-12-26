@@ -5,13 +5,13 @@
  *  - จำวันที่ส่งแล้วไว้ใน sender/.state/backfill.json หยุดกลางคันแล้วทำต่อได้ ครบแล้วไม่ส่งซ้ำอีก
  *  - เครื่องที่ปิดกลางคืนทุกวัน: หลัง 3 วันจะทยอยส่งรอบละ 1 วันในเวลาปกติแทน
  *
- * ต้องการให้ทุก รพ. ส่งย้อนหลังรอบใหม่: เปลี่ยน BACKFILL_FROM แล้วปล่อยผ่านการอัปเดตอัตโนมัติ
+ * ขยายช่วงให้ทุก รพ.: เปลี่ยน BACKFILL_FROM แล้วปล่อยผ่านการอัปเดตอัตโนมัติ (วันที่เคยส่งแล้วไม่ส่งซ้ำ)
  */
 const fs = require('fs');
 const path = require('path');
 const { backfillDates } = require('./build');
 
-const BACKFILL_FROM = '2026-12-01'; // 1 ธ.ค. 2569
+const BACKFILL_FROM = '2026-10-01'; // 1 ต.ค. 2569 (เริ่มปีงบ 2570)
 const WINDOW = { start: 20, end: 6 }; // เวลาไทย
 const HOUR = 3600000;
 const PATIENCE = 72 * HOUR;
@@ -45,6 +45,12 @@ function openState(target, now, dir = STATE_DIR) {
   }
   const key = `${target}|${BACKFILL_FROM}`;
   const entry = all[key] || { firstSeen: now, to: thaiDay(now - 24 * HOUR), done: [], visits: 0, completedAt: null };
+  if (!all[key]) {
+    // เปลี่ยนวันเริ่ม: นับวันที่ส่งไปแล้วในรอบก่อนของปลายทางเดียวกัน
+    const before = Object.keys(all).filter((k) => k.startsWith(`${target}|`)).map((k) => all[k]);
+    entry.done = [...new Set(before.flatMap((e) => e.done))].filter((d) => d >= BACKFILL_FROM).sort();
+    entry.visits = before.reduce((n, e) => n + e.visits, 0);
+  }
   const save = () => {
     fs.mkdirSync(dir, { recursive: true });
     const tmp = `${file}.tmp`;

@@ -15,17 +15,27 @@ test('ช่วงเวลาส่งย้อนหลัง 20:00-06:00 เ�
   assert.deepStrictEqual(['19:59', '20:00', '01:00', '05:59', '06:00', '12:00'].map((t) => inWindow(at(`2026-12-24T${t}`))), [false, true, true, true, false, false]);
 });
 
-test('ส่งทุกวันตั้งแต่ 1 ธ.ค. ถึงเมื่อวานครั้งเดียว แล้วไม่ส่งซ้ำอีก', async () => {
+test('ส่งทุกวันตั้งแต่ 1 ต.ค. ถึงเมื่อวานครั้งเดียว แล้วไม่ส่งซ้ำอีก', async () => {
   const dir = tmp();
   const sent = [];
   const send = async (d) => { sent.push(d); return { ok: 5, fail: 0 }; };
   assert.strictEqual(await runBackfill(openState('a', NIGHT, dir), send, { ...quiet, now: () => NIGHT }), true);
-  assert.strictEqual(sent.length, 24);
-  assert.deepStrictEqual([sent[0], sent[23]], ['2026-12-01', '2026-12-24']);
+  assert.strictEqual(sent.length, 85);
+  assert.deepStrictEqual([sent[0], sent[84]], ['2026-10-01', '2026-12-24']);
   const later = openState('a', NIGHT + 86400000, dir);
   assert.deepStrictEqual(pendingDays(later), []);
   assert.strictEqual(allowance(later, NIGHT + 86400000), 0);
-  assert.strictEqual(pendingDays(openState('b', NIGHT, dir)).length, 24); // เปลี่ยนปลายทาง = เริ่มใหม่
+  assert.strictEqual(pendingDays(openState('b', NIGHT, dir)).length, 85); // เปลี่ยนปลายทาง = เริ่มใหม่
+});
+
+test('เครื่องที่ส่งรอบ 1 ธ.ค. ครบแล้ว ส่งเพิ่มเฉพาะ ต.ค.-พ.ย.', async () => {
+  const dir = tmp();
+  const done = Array.from({ length: 24 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`);
+  const old = { firstSeen: 1, to: '2026-12-24', done, visits: 48, completedAt: 'x' };
+  fs.writeFileSync(path.join(dir, 'backfill.json'), JSON.stringify({ 'a|2026-12-01': old, 'b|2026-12-01': old }));
+  const days = pendingDays(openState('a', NIGHT, dir));
+  assert.deepStrictEqual([days.length, days[0], days[60]], [61, '2026-10-01', '2026-11-30']);
+  assert.strictEqual(pendingDays(openState('c', NIGHT, dir)).length, 85);
 });
 
 test('หยุดกลางคัน / พ้นช่วงเวลา แล้วทำต่อเฉพาะวันที่เหลือ', async () => {
@@ -33,17 +43,17 @@ test('หยุดกลางคัน / พ้นช่วงเวลา แ�
   let clock = NIGHT;
   const sent = [];
   const send = async (d) => {
-    if (d === '2026-12-03' && sent.length < 5) throw new Error('หลุด');
+    if (d === '2026-10-03' && sent.length < 5) throw new Error('หลุด');
     sent.push(d);
     if (sent.length === 5) clock = at('2026-12-25T06:00');
     return { ok: 1, fail: 0 };
   };
   await runBackfill(openState('a', NIGHT, dir), send, { ...quiet, now: () => clock });
-  assert.deepStrictEqual(sent, ['2026-12-01', '2026-12-02', '2026-12-04', '2026-12-05', '2026-12-06']);
+  assert.deepStrictEqual(sent, ['2026-10-01', '2026-10-02', '2026-10-04', '2026-10-05', '2026-10-06']);
   clock = at('2026-12-26T01:00');
   await runBackfill(openState('a', clock, dir), send, { ...quiet, now: () => clock });
-  assert.strictEqual(sent.length, 24);
-  assert.strictEqual(new Set(sent).size, 24);
+  assert.strictEqual(sent.length, 85);
+  assert.strictEqual(new Set(sent).size, 85);
 });
 
 test('ผิดพลาดติดกัน 3 วันหยุดรอบนี้ และวันที่ปลายทางไม่รับเลยไม่นับว่าส่งแล้ว', async () => {
@@ -52,14 +62,14 @@ test('ผิดพลาดติดกัน 3 วันหยุดรอบ�
   const st = openState('a', NIGHT, dir);
   assert.strictEqual(await runBackfill(st, async () => { n++; return { ok: 0, fail: 9 }; }, { ...quiet, now: () => NIGHT }), false);
   assert.strictEqual(n, 3);
-  assert.strictEqual(pendingDays(st).length, 24);
+  assert.strictEqual(pendingDays(st).length, 85);
   assert.ok(!fs.existsSync(path.join(dir, 'backfill.lock')));
 });
 
 test('ไม่พบ visit เลยทุกวัน ไม่ถือว่าเสร็จ', async () => {
   const st = openState('a', NIGHT, tmp());
   await runBackfill(st, async () => ({ ok: 0, fail: 0 }), { ...quiet, now: () => NIGHT });
-  assert.strictEqual(pendingDays(st).length, 24);
+  assert.strictEqual(pendingDays(st).length, 85);
 });
 
 test('เวลาราชการไม่ส่ง แต่เครื่องที่ปิดกลางคืนเกิน 3 วันจะส่งรอบละ 1 วัน', async () => {
@@ -84,7 +94,7 @@ test('ไม่ส่งย้อนหลังซ้อนกันสอง�
   assert.strictEqual(n, 0);
   fs.utimesSync(lock, new Date(Date.now() - 7200000), new Date(Date.now() - 7200000));
   await runBackfill(st, send, { ...quiet, now: () => NIGHT });
-  assert.strictEqual(n, 24);
+  assert.strictEqual(n, 85);
 });
 
 test('ตรวจอัปเดตเองเมื่อไม่มีงาน 02:30', () => {
