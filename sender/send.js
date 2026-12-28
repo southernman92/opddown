@@ -28,19 +28,11 @@
  */
 const fs = require('fs');
 const path = require('path');
-const zlib = require('zlib');
 const { spawnSync } = require('child_process');
 const { parseSqlFile, buildPayload, chunkBySize, mergeFallbackPe, backfillDates } = require('./build');
+const { loadEnv, api, postJson, describeError } = require('./common');
 const { openState, allowance, runBackfill, updateDue } = require('./backfill');
 const { gitVersion } = require('../src/version');
-
-function loadEnv(file) {
-  if (!fs.existsSync(file)) return;
-  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
-    if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
-  }
-}
 
 function parseArgs(argv) {
   const a = { days: 1, date: null, clinics: false, dryRun: false, checkDoctors: false };
@@ -71,33 +63,10 @@ function dates({ date, days, fy, from, to }) {
   return out;
 }
 
-async function api(url, opts) {
-  const res = await fetch(url, opts);
-  const text = await res.text();
-  let body;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    if (/^\s*</.test(text) && (res.ok || res.status === 404)) {
-      throw new Error(`${res.status} ปลายทางตอบเป็นหน้าเว็บ ไม่ใช่ API ตรวจ API_URL ใน sender/.env ต้องลงท้ายด้วย /api/his (ตอนนี้เรียก ${url})`);
-    }
-    body = { status: res.status, message: text.slice(0, 300) };
-  }
-  if (!res.ok) throw new Error(`${res.status} ${body.message || ''}`.trim());
-  return body;
-}
-
-async function postJson(url, token, payload) {
-  const raw = Buffer.from(JSON.stringify(payload));
-  const gz = zlib.gzipSync(raw);
-  return api(url, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' },
-    body: gz,
-  });
-}
+const bearer = (token) => ({ Authorization: `Bearer ${token}` });
 
 let checkUpdate = false;
+let sendCancer = false;
 
 async function main() {
   if (process.argv.includes('--version')) return console.log(gitVersion());
@@ -112,6 +81,7 @@ async function main() {
   const scheduled = !onlyBackfill && !args.dryRun && !args.date && !args.fy && !args.from;
   const auto = (scheduled || args.backfillAuto) && env.AUTO_BACKFILL !== '0';
   checkUpdate = scheduled && env.AUTO_UPDATE !== '0';
+  sendCancer = scheduled && Boolean(env.CANCER_API_URL);
   let state = null;
   try {
     if (auto || args.backfill) state = openState(`${apiUrl}|${env.HOSPCODE || ''}`, Date.now());
@@ -151,7 +121,7 @@ async function main() {
         const data = rows.map((r) => ({ hospcode, clinic_code: String(r.clinic_code), clinic_name: String(r.clinic_name || r.clinic_code).slice(0, 50), standard_code: String(r.standard_code || '99').slice(0, 6) }));
         if (args.dryRun) console.log(JSON.stringify({ clinics: data }, null, 2));
         else {
-          const r = await postJson(`${apiUrl}/service-time/save-clinic`, token, { data });
+          const r = await postJson(`${apiUrl}/service-time/save-clinic`, bearer(token), { data });
           const bad = r.result.rows.filter((x) => x.status !== 200);
           console.log(`ห้องตรวจ: ส่ง ${data.length} รายการ ผิดพลาด ${bad.length}`);
         }
@@ -201,7 +171,7 @@ async function main() {
         let ok = 0;
         let fail = 0;
         for (const chunk of chunkBySize(data)) {
-          const r = await postJson(`${apiUrl}/service-time/save-service-time`, token, { data: chunk });
+          const r = await postJson(`${apiUrl}/service-time/save-service-time`, bearer(token), { data: chunk });
           for (const row of r.result.rows) {
             if (row.status === 200) ok++;
             else {
@@ -255,6 +225,11 @@ async function main() {
   }
 }
 
+/** ข้อมูลมะเร็ง: เฉพาะ รพ. ที่ตั้ง CANCER_API_URL  แยก process เพื่อไม่ให้กระทบการส่ง OPD */
+function runCancer() {
+  if (sendCancer) spawnSync(process.execPath, [path.join(__dirname, 'cancer.js'), '--auto'], { stdio: 'inherit' });
+}
+
 /** ตรวจอัปเดตแม้รอบนี้ส่งไม่สำเร็จ เพราะเวอร์ชันใหม่อาจเป็นตัวแก้ปัญหา */
 function autoUpdate() {
   try {
@@ -294,24 +269,13 @@ async function checkSchema(conn, queries, q) {
   }
 }
 
-function describeError(e) {
-  // fetch failed ของ Node ซ่อนสาเหตุจริงไว้ใน e.cause (DNS, certificate, timeout, proxy)
-  const c = e && e.cause;
-  if (!c) return e.message;
-  const code = c.code || (c.errors && c.errors[0] && c.errors[0].code) || '';
-  let hint = '';
-  if (/ENOTFOUND|EAI_AGAIN/.test(code)) hint = ' → DNS หาชื่อเซิร์ฟเวอร์ไม่เจอ ตรวจ DNS ของเครื่อง';
-  else if (/ECONNREFUSED|ETIMEDOUT|ECONNRESET|UND_ERR_CONNECT_TIMEOUT|ENETUNREACH/.test(code)) hint = ' → เชื่อมต่อพอร์ต 443 ไม่ได้ ตรวจ firewall / proxy ของ รพ.';
-  else if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER/.test(code)) hint = ' → ตรวจใบรับรอง SSL ไม่ผ่าน (มักเกิดเมื่อ รพ. มีอุปกรณ์ตรวจ HTTPS) ลองตั้ง NODE_OPTIONS=--use-system-ca';
-  return `${e.message}: ${code || c.message}${hint}`;
-}
-
 main()
   .catch((e) => {
     console.error('ส่งข้อมูลไม่สำเร็จ:', describeError(e));
     process.exitCode = 1;
   })
   .then(() => {
+    runCancer();
     autoUpdate();
     process.exit();
   });

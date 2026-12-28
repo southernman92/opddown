@@ -25,7 +25,7 @@ jobs:
       - if: runner.os == 'Windows'
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
       - if: runner.os == 'Windows'
-        run: node --test test/update.test.js test/backfill.test.js test/calc.test.js
+        run: node --test test/update.test.js test/backfill.test.js test/calc.test.js test/cancer.test.js
       - name: install-tasks.cmd
         if: runner.os == 'Windows'
         shell: cmd
