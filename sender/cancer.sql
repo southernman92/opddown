@@ -17,6 +17,19 @@ FROM ovst o
 JOIN ovstdiag d ON d.vn = o.vn
 WHERE o.vstdate BETWEEN :from AND :to AND UPPER(TRIM(d.icd10)) LIKE 'C%';
 
+-- name: opd_fast
+-- เหมือน opd แต่หาจากวันที่ใน ovstdiag จึงไม่ต้องเปิด ovst ทุก visit ใช้เฉพาะเดือนที่ probe_date ยืนยันว่าวันที่สองตารางตรงกัน
+SELECT o.vn, o.hn, d.icd10 AS code, d.vstdate AS first_date, 0 AS ipd
+FROM ovstdiag d
+JOIN ovst o ON o.vn = d.vn
+WHERE d.vstdate BETWEEN :from AND :to AND UPPER(TRIM(d.icd10)) LIKE 'C%';
+
+-- name: probe_date
+SELECT COUNT(*) AS n, COALESCE(SUM(NOT (d.vstdate <=> o.vstdate)), 0) AS bad
+FROM ovst o
+JOIN ovstdiag d ON d.vn = o.vn
+WHERE o.vstdate BETWEEN :from AND :to;
+
 -- name: ipd
 -- รหัสผู้ป่วยในมักลงหลังจำหน่าย จึงเลือกตามวันจำหน่าย แต่ใช้วันรับไว้เป็นวันที่พบ
 SELECT i.an AS vn, i.hn, d.icd10 AS code, i.regdate AS first_date, 1 AS ipd

@@ -181,6 +181,16 @@ function missingDiag(name, t) {
     ? `${name} มี ${t.visits} ครั้ง แต่มีรหัสวินิจฉัยเพียง ${t.diags - t.blank} รายการ` : null;
 }
 
+/** วันพุธที่ 2 และ 3 ของเดือน ใช้เป็นวันตัวอย่างเทียบวันที่ของสองตาราง */
+function sampleDays(month) {
+  const first = new Date(`${month}-01T00:00:00Z`).getUTCDay();
+  const wed = 1 + ((3 - first + 7) % 7);
+  return [wed + 7, wed + 14].map((d) => `${month}-${String(d).padStart(2, '0')}`);
+}
+
+/** แผนของ EXPLAIN อ่านทั้งตารางหรือทั้ง index หรือไม่ */
+const fullScan = (r) => r.type === 'ALL' || r.type === 'index';
+
 /** ตรวจความพร้อมด้วย EXPLAIN: บอกว่าตารางครบและใช้ index หรือไม่ โดยไม่อ่านข้อมูลรายคน (อ่านเพียงรหัส รพ. และวันที่ visit ล่าสุด) */
 async function checkDb(conn, sql) {
   const [[v]] = await conn.query('SELECT VERSION() AS v');
@@ -196,8 +206,8 @@ async function checkDb(conn, sql) {
   for (const name of ['opd', 'ipd', 'refer', 'patients']) {
     try {
       const [rows] = await conn.query(`EXPLAIN ${sql[name]}`, p);
-      const plan = rows.map((r) => `${r.table || '-'} ${r.type === 'ALL' ? '!!อ่านทั้งตาราง' : `index ${r.key || '-'}`} ~${r.rows ?? '-'} แถว`);
-      console.log(`${rows.some((r) => r.type === 'ALL') ? '!!' : 'OK'} ${name}: ${plan.join(' | ')}`);
+      const plan = rows.map((r) => `${r.table || '-'} ${fullScan(r) ? '!!อ่านทั้งตาราง' : `index ${r.key || '-'}`} ~${r.rows ?? '-'} แถว`);
+      console.log(`${rows.some(fullScan) ? '!!' : 'OK'} ${name}: ${plan.join(' | ')}`);
     } catch (e) {
       ok = false;
       console.log(`ผิดพลาด ${name}: ${e.message}`);
@@ -268,6 +278,27 @@ async function main() {
       for (let i = 0; i < ids.length; i += 500) out.push(...(await query(name, { [param]: ids.slice(i, i + 500) })));
       return out;
     };
+    // คำสั่งแบบเร็วใช้ได้เมื่อ ovstdiag มีวันที่และมี index ของวันที่ (รพ. ที่ไม่มีจะใช้แบบเดิม)
+    let fastOk = false;
+    if (sql.opd_fast && sql.probe_date) {
+      try {
+        const [plan] = await conn.query(`EXPLAIN ${sql.opd_fast}`, { from: '2026-06-10', to: '2026-06-10' });
+        fastOk = !plan.some(fullScan);
+      } catch (e) {
+        if (e.code !== 'ER_BAD_FIELD_ERROR') throw e;
+      }
+    }
+    // วันที่ใน ovstdiag ต้องตรงกับ ovst ทุกแถวในวันตัวอย่างของเดือนนั้น มิฉะนั้นอาจตกหล่น
+    const opdQuery = async (month) => {
+      if (!fastOk) return 'opd';
+      let n = 0;
+      for (const day of sampleDays(month)) {
+        const [t] = await query('probe_date', { from: day, to: day });
+        if (Number(t.bad)) return 'opd';
+        n += Number(t.n);
+      }
+      return n >= 20 ? 'opd_fast' : 'opd';
+    };
     const readMonth = async (month) => {
       const detail = month >= countFrom.slice(0, 7);
       const diags = [];
@@ -280,7 +311,7 @@ async function main() {
         }
         return out;
       };
-      diags.push(...(await daily('opd')));
+      diags.push(...(await daily(await opdQuery(month))));
       diags.push(...(await query('ipd', { from: `${month}-01`, to: lastDay(month) })));
       if (!diags.length && sql.probe_opd && sql.probe_ipd) {
         const opd = sumProbe(await daily('probe_opd'));
@@ -338,4 +369,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { monthsBack, lastDay, validCid, ageAt, sumProbe, missingDiag, keyCheck, buildRows, plan, openState, run };
+module.exports = { monthsBack, lastDay, validCid, ageAt, sampleDays, sumProbe, missingDiag, keyCheck, buildRows, plan, openState, run };

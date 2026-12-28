@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { monthsBack, lastDay, validCid, ageAt, sumProbe, missingDiag, keyCheck, buildRows, plan, openState, run } = require('../sender/cancer');
+const { monthsBack, lastDay, validCid, ageAt, sampleDays, sumProbe, missingDiag, keyCheck, buildRows, plan, openState, run } = require('../sender/cancer');
 
 const KEY = 'ab'.repeat(32);
 const at = (s) => Date.parse(`${s}:00+07:00`);
@@ -51,6 +51,12 @@ test('แยกเดือนที่ไม่มีผู้ป่วยม�
   assert.match(missingDiag('x', { visits: 500, diags: 0, blank: 0 }), /500/);
   assert.match(missingDiag('x', { visits: 500, diags: 500, blank: 500 }), /เพียง 0/);
   assert.strictEqual(missingDiag('x', { visits: 3, diags: 0, blank: 0 }), null); // น้อยเกินกว่าจะสรุป
+});
+
+test('วันตัวอย่างเป็นวันพุธที่ 2 และ 3 ของเดือน', () => {
+  assert.deepStrictEqual(sampleDays('2026-06'), ['2026-06-10', '2026-06-17']);
+  assert.deepStrictEqual(sampleDays('2026-07'), ['2026-07-08', '2026-07-15']); // วันที่ 1 เป็นวันพุธ
+  assert.deepStrictEqual(sampleDays('2026-02'), ['2026-02-11', '2026-02-18']);
 });
 
 test('รอบเวลา: กลางคืนทำเต็มที่ กลางวันทำเฉพาะเครื่องที่ปิดกลางคืนเกิน 3 วัน', () => {
