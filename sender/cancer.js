@@ -165,10 +165,14 @@ async function run({ state, save }, months, todo, sendMonth, { now = Date.now, p
   return failed === 0;
 }
 
-/** ตรวจความพร้อมด้วย EXPLAIN: บอกว่าตารางครบและใช้ index หรือไม่ โดยไม่อ่านข้อมูลผู้ป่วย */
+/** ตรวจความพร้อมด้วย EXPLAIN: บอกว่าตารางครบและใช้ index หรือไม่ โดยไม่อ่านข้อมูลรายคน (อ่านเพียงรหัส รพ. และวันที่ visit ล่าสุด) */
 async function checkDb(conn, sql) {
   const [[v]] = await conn.query('SELECT VERSION() AS v');
-  console.log(`ฐานข้อมูลรุ่น ${v.v}`);
+  console.log(`ฐานข้อมูลรุ่น ${v.v} ที่ ${process.env.HIS_DB_HOST || '127.0.0.1'} ฐาน ${process.env.HIS_DB_NAME || 'hos'}`);
+  const [[h]] = await conn.query(sql.hospcode);
+  const [[last]] = await conn.query('SELECT MAX(vstdate) AS d FROM ovst WHERE vstdate <= CURDATE()');
+  const set = process.env.HOSPCODE;
+  console.log(`รหัส รพ. ในฐานข้อมูล ${h ? h.hospcode : '-'}${set ? ` (ใน .env ตั้งเป็น ${set})` : ''} · visit ล่าสุด ${last.d || '-'}`);
   const [tables] = await conn.query("SELECT table_name AS t, engine AS e, table_rows AS n FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('ovst', 'ovstdiag', 'ipt', 'iptdiag', 'referout', 'patient')");
   for (const t of tables) console.log(`  ${t.t}: ${t.e} ประมาณ ${Number(t.n).toLocaleString('en-US')} แถว`);
   const p = { from: '2026-11-02', to: '2026-11-02', hns: ['0', '1'], vns: ['0', '1'] };
