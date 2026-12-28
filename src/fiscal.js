@@ -9,7 +9,7 @@
 const { computeSteps, formatTime, parseTime, isKpiVisit } = require('./calc');
 
 // เพิ่มเลขนี้เมื่อเปลี่ยนวิธีคำนวณ เพื่อให้ระบบสรุปใหม่ทั้งหมดเอง
-const STAT_VERSION = 1;
+const STAT_VERSION = 2;
 const METRICS = ['total', 'wait_scr', 'scr', 'wait_doc', 'exam', 'drug', 'lab', 'xray'];
 const STEP_NAMES = {
   wait_scr: 'รอคัดกรอง',
@@ -35,24 +35,24 @@ const fyRange = (fy) => ({ from: `${fy - 544}-10-01`, to: `${fy - 543}-09-30` })
 function makeFiscal(db, opts = {}) {
   const today = opts.today || (() => isoDate(Date.now()));
 
+  // ตารางนี้สรุปใหม่จากข้อมูลดิบได้เสมอ เปลี่ยนเวอร์ชันจึงสร้างใหม่ทั้งตาราง
+  if (db.pragma('user_version', { simple: true }) !== STAT_VERSION) db.exec('DROP TABLE IF EXISTS opd_daily_stat');
   db.exec(`CREATE TABLE IF NOT EXISTS opd_daily_stat (
     hospcode VARCHAR(9) NOT NULL, visit_date DATE NOT NULL, hour TINYINT NOT NULL, kpi TINYINT NOT NULL,
+    complete TINYINT NOT NULL DEFAULT 0,
     visits INT NOT NULL, within_target INT NOT NULL,
     ${METRICS.map((m) => `${m}_sum REAL NOT NULL, ${m}_n INT NOT NULL`).join(', ')},
-    PRIMARY KEY (hospcode, visit_date, hour, kpi)
+    PRIMARY KEY (hospcode, visit_date, hour, kpi, complete)
   ) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS idx_daily_date ON opd_daily_stat (visit_date);`);
-  if (db.pragma('user_version', { simple: true }) !== STAT_VERSION) {
-    db.exec('DELETE FROM opd_daily_stat');
-    db.pragma(`user_version = ${STAT_VERSION}`);
-  }
+  db.pragma(`user_version = ${STAT_VERSION}`);
 
   const selVisits = db.prepare(`SELECT visit_id, service_type, clinic_type, time_appointment, time_regis, time_finished
     FROM opd_visit WHERE hospcode = ? AND visit_date = ?`);
   const selStamps = db.prepare(`SELECT t.visit_id, t.stage_code, t.time_start, t.time_end
     FROM opd_visit v JOIN opd_visit_timestamp t ON t.visit_id = v.visit_id WHERE v.hospcode = ? AND v.visit_date = ?`);
   const delDay = db.prepare('DELETE FROM opd_daily_stat WHERE hospcode = ? AND visit_date = ?');
-  const cols = ['hospcode', 'visit_date', 'hour', 'kpi', 'visits', 'within_target', ...METRICS.flatMap((m) => [`${m}_sum`, `${m}_n`])];
+  const cols = ['hospcode', 'visit_date', 'hour', 'kpi', 'complete', 'visits', 'within_target', ...METRICS.flatMap((m) => [`${m}_sum`, `${m}_n`])];
   const insStat = db.prepare(`INSERT INTO opd_daily_stat (${cols.join(',')}) VALUES (${cols.map((c) => `@${c}`).join(',')})`);
 
   /** สรุปข้อมูล 1 รพ. 1 วันใหม่ทั้งวัน */
@@ -66,14 +66,15 @@ function makeFiscal(db, opts = {}) {
     for (const v of selVisits.all(hospcode, date)) {
       const hour = Number(v.time_regis.slice(11, 13));
       const kpi = isKpiVisit(v) ? 1 : 0;
-      const key = `${hour}|${kpi}`;
+      const steps = computeSteps(v, stamps.get(v.visit_id) || []);
+      const complete = steps.complete ? 1 : 0;
+      const key = `${hour}|${kpi}|${complete}`;
       let row = acc.get(key);
       if (!row) {
-        row = { hospcode, visit_date: date, hour, kpi, visits: 0, within_target: 0 };
+        row = { hospcode, visit_date: date, hour, kpi, complete, visits: 0, within_target: 0 };
         for (const m of METRICS) row[`${m}_sum`] = row[`${m}_n`] = 0;
         acc.set(key, row);
       }
-      const steps = computeSteps(v, stamps.get(v.visit_id) || []);
       row.visits += 1;
       if (steps.total !== null && steps.total <= TARGET) row.within_target += 1;
       for (const m of METRICS) {
@@ -111,10 +112,15 @@ function makeFiscal(db, opts = {}) {
     });
   }
 
-  const sums = ['SUM(s.visits) visits', 'SUM(s.within_target) within_target', ...METRICS.flatMap((m) => [`SUM(s.${m}_sum) ${m}_sum`, `SUM(s.${m}_n) ${m}_n`])].join(', ');
+  /** จำนวน visit นับทั้งหมดเสมอ ส่วนเวลาคิดเฉพาะข้อมูลครบถ้วนเมื่อ completeOnly */
+  const sumsOf = (completeOnly) => {
+    const sum = (c) => `SUM(${completeOnly ? `s.${c} * s.complete` : `s.${c}`}) ${c}`;
+    return ['SUM(s.visits) visits', 'SUM(s.visits * s.complete) complete', ...['within_target', ...METRICS.flatMap((m) => [`${m}_sum`, `${m}_n`])].map(sum)].join(', ');
+  };
 
   function shape(row) {
-    const o = { visits: (row && row.visits) || 0, measured: (row && row.total_n) || 0 };
+    const o = { visits: (row && row.visits) || 0, measured: (row && row.total_n) || 0, complete: (row && row.complete) || 0 };
+    o.pct_complete = o.visits ? r1((o.complete * 100) / o.visits) : null;
     o.pct_within = o.measured ? r1((row.within_target * 100) / o.measured) : null;
     for (const m of METRICS) {
       const n = (row && row[`${m}_n`]) || 0;
@@ -130,6 +136,8 @@ function makeFiscal(db, opts = {}) {
     const fy = Number.isInteger(asked) && asked >= 2560 && asked <= currentFy ? asked : currentFy;
     const period = q.period === 'all' ? 'all' : 'morning';
     const hospcode = q.hospcode ? String(q.hospcode) : null;
+    const completeOnly = String(q.complete_only ?? '1') !== '0';
+    const sums = sumsOf(completeOnly);
 
     /** รวมค่าในช่วงวันที่ แยกตาม expr (ถ้ามี) */
     const query = (from, to, expr) => {
@@ -217,7 +225,7 @@ function makeFiscal(db, opts = {}) {
     }));
 
     return {
-      filter: { fy, current_fy: currentFy, period, hospcode, date_from: selected.from, date_to: selected.to },
+      filter: { fy, current_fy: currentFy, period, hospcode, complete_only: completeOnly, date_from: selected.from, date_to: selected.to },
       years,
       building_days: pending,
       step_names: STEP_NAMES,

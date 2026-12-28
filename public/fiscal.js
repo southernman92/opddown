@@ -84,7 +84,8 @@
     const lb = r.baseline.longest_hour;
     const pct = r.sending.active ? (r.sending.hospitals * 100) / r.sending.active : null;
     document.getElementById('kpis').replaceChildren(
-      card('จำนวนครั้งบริการ', fmt(s.visits), 'ครั้ง', [`${s.label} · มีเวลาครบ ${fmt(s.measured)} ครั้ง`], 'accent'),
+      card('จำนวนครั้งบริการ', fmt(s.visits), 'ครั้ง', [s.label], 'accent'),
+      card('ข้อมูลครบถ้วน', fmt(s.pct_complete, 1), '%', [`${fmt(s.complete)} จาก ${fmt(s.visits)} ครั้ง · ${s.label}`]),
       card('โรงพยาบาลที่ส่งข้อมูล', fmt(pct, 1), '%', [`${fmt(r.sending.hospitals)}/${fmt(r.sending.active)} แห่ง · ${s.label}`]),
       card('ผ่านเป้าหมาย ≤ 120 นาที', fmt(s.pct_within, 1), '%', [s.label]),
       card('ช่วงที่อยู่นานที่สุด', lh ? hourRange(lh.hour) : '-', lh ? 'น.' : '', [
@@ -188,6 +189,7 @@
         { label: 'โรงพยาบาล', key: 'hospname' },
         { label: 'ประเภท', render: (h) => h.type || '-' },
         { label: 'ครั้งบริการ', num: true, render: (h) => fmt(h.visits) },
+        { label: 'ข้อมูลครบ', num: true, render: (h) => (h.pct_complete === null ? '-' : `${fmt(h.pct_complete, 1)}%`) },
         { label: 'เวลารวม', num: true, render: (h) => minPill(h.total.avg) },
         { label: '≤ 120 นาที', num: true, render: (h) => pctPill(h.pct_within) },
         ...[...MAIN_STEPS, 'lab', 'xray'].map((k) => ({ label: r.step_names[k] + (k === 'lab' || k === 'xray' ? '*' : ''), num: true, render: (h) => fmt(h[k].avg, 1) })),
@@ -224,7 +226,7 @@
   let seq = 0;
   async function load() {
     const mine = ++seq;
-    const p = new URLSearchParams({ period: form.period.value });
+    const p = new URLSearchParams({ period: form.period.value, complete_only: form.complete_only.checked ? '1' : '0' });
     if (state.fy) p.set('fy', state.fy);
     if (form.hospcode.value) p.set('hospcode', form.hospcode.value);
     try {
@@ -248,11 +250,13 @@
   form.addEventListener('submit', (ev) => ev.preventDefault());
   form.hospcode.addEventListener('change', load);
   form.period.addEventListener('change', load);
+  form.complete_only.addEventListener('change', load);
 
   (async function init() {
     const q = new URLSearchParams(location.search);
     state.fy = q.get('fy');
     if (q.get('period') === 'all') form.period.value = 'all';
+    if (q.get('complete_only') === '0') form.complete_only.checked = false;
     try {
       const { result } = await apiFetch('/api/dashboard/hospitals');
       for (const h of result) form.hospcode.append(el('option', { value: h.hospcode }, `${h.hospcode} ${h.hospname}`));

@@ -171,6 +171,32 @@ test('dashboard นับจำนวนแพทย์ (reference_type DR) ต�
   assert.strictEqual(h(11).doctors, 0);
 });
 
+test('dashboard คิดเวลาเฉพาะ visit ที่ข้อมูลครบถ้วน แต่นับจำนวนทั้งหมด', async () => {
+  const token = await getToken();
+  const d = '2026-12-22';
+  const st = (stage_code, a, b) => ({ stage_code, time_start: `${d} ${a}:00`, time_end: `${d} ${b}:00` });
+  const v = (vn, end, stamps, over = {}) => visit({ vn, visit_date: d, time_regis: `${d} 08:00:00`, time_finished: `${d} ${end}:00`, opd_visit_timestamp: stamps, diagnosis_opd: [], ...over });
+  const data = [
+    v('C1', '10:30', [st('SCR', '08:10', '08:20'), st('PE', '10:20', '10:30')]), // ครบ 150 นาที
+    v('C2', '08:00', []), // ไม่มีเวลาขั้นตอน: เดิมนับเป็น 0 นาทีและผ่านเป้า
+    v('C3', '08:30', [st('PE', '08:20', '08:30')]), // ไม่มีคัดกรอง
+    v('C4', '09:00', [st('PE', '08:50', '09:00')], { clinic_type: 'E' }), // ER ไม่ใช้เกณฑ์ OPD
+  ];
+  const r = await call('/api/his/service-time/save-service-time', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ data }),
+  });
+  assert.ok(r.body.result.rows.every((x) => x.status === 200));
+  const get = async (q = '') => (await call(`/api/dashboard/summary?date_from=${d}&date_to=${d}${q}`)).body.result;
+  const s = await get();
+  assert.deepStrictEqual([s.overall.visits, s.overall.measured, s.overall.pct_complete, s.overall.avg, s.overall.pct_within], [3, 1, 33.3, 150, 0]);
+  assert.deepStrictEqual(s.longest.map((x) => x.vn), ['C1']);
+  const all = await get('&complete_only=0');
+  assert.deepStrictEqual([all.overall.visits, all.overall.measured, all.overall.avg, all.overall.pct_within], [3, 3, 60, 66.7]);
+  assert.strictEqual((await get('&kpi_only=0')).overall.measured, 2);
+});
+
 test('บันทึกเวอร์ชัน sender จาก header x-sender-version และแสดงในหน้า admin', async () => {
   const r = await call('/api/his/login/api-key', { headers: { api_key: creds.api_key, secret_key: creds.secret_key, 'x-sender-version': 'abc1234' } });
   assert.strictEqual(r.status, 200);

@@ -39,7 +39,7 @@ test('ปีงบประมาณเริ่ม 1 ต.ค.', () => {
 test('computeSteps แยกเวลาแต่ละขั้นตอน และเริ่มที่เวลานัดเมื่อมาก่อนนัด', () => {
   const d = '2026-12-21';
   const s = computeSteps(visit('1', d), visit('1', d).opd_visit_timestamp);
-  assert.deepStrictEqual(s, { total: 105, wait_scr: 10, scr: 5, wait_doc: 60, exam: 10, drug: 20, lab: 40, xray: null });
+  assert.deepStrictEqual(s, { complete: true, total: 105, wait_scr: 10, scr: 5, wait_doc: 60, exam: 10, drug: 20, lab: 40, xray: null });
   const appt = visit('1', d, { service_type: '2', time_appointment: `${d} 08:30:00` });
   const a = computeSteps(appt, appt.opd_visit_timestamp);
   assert.strictEqual(a.total, 75);
@@ -96,6 +96,21 @@ test('ส่งซ้ำไม่นับซ้ำ ย้ายวันแล�
   assert.strictEqual(r.selected.visits, 2);
   assert.strictEqual(r.building_days, 0);
   assert.ok(store);
+});
+
+test('คิดเวลาเฉพาะข้อมูลครบถ้วน นับจำนวนทั้งหมด และสร้างตารางสรุปใหม่เมื่อเปลี่ยนเวอร์ชัน', async () => {
+  const { db, fiscal, save } = setup();
+  const d = '2026-12-21';
+  save([visit('1', d), visit('noscr', d, { time_finished: `${d} 08:30:00`, opd_visit_timestamp: [stamp('PE', d, '08:20', '08:30')] }), visit('none', d, { opd_visit_timestamp: [] })]);
+  const pick = (s) => [s.visits, s.complete, s.pct_complete, s.measured, s.total.avg, s.exam.n];
+  assert.deepStrictEqual(pick(fiscal.overview({}).selected), [3, 1, 33.3, 1, 105, 1]);
+  assert.deepStrictEqual(pick(fiscal.overview({ complete_only: '0' }).selected), [3, 1, 33.3, 2, 67.5, 2]);
+  // ฐานเดิม (เวอร์ชัน 1) ไม่มีคอลัมน์ complete
+  db.exec('DROP TABLE opd_daily_stat; CREATE TABLE opd_daily_stat (hospcode, visit_date, hour, kpi, visits); INSERT INTO opd_daily_stat VALUES (1, 1, 1, 1, 1)');
+  db.pragma('user_version = 1');
+  const upgraded = makeFiscal(db, { today });
+  await upgraded.startBackfill();
+  assert.deepStrictEqual(pick(upgraded.overview({}).selected), [3, 1, 33.3, 1, 105, 1]);
 });
 
 test('ประเภท รพ. บันทึกผ่าน admin และไม่หายเมื่อแก้ไขโดยไม่ระบุ', async () => {

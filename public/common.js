@@ -68,10 +68,15 @@ function pctPill(p, target = 80) {
   return el('span', { class: `pill ${cls}` }, `${fmt(p, 1)}%`);
 }
 
+/** ช่วงเวลาตามแนวทาง 22 ธ.ค. 2569: <= 60 / 61-90 / 91-120 / > 120 นาที (เป้าหมายอื่นใช้สัดส่วนเดียวกัน) */
+function minBand(m, target = 120) {
+  if (m === null || m === undefined) return null;
+  return m <= target / 2 ? 'good' : m <= target * 0.75 ? 'ok' : m <= target ? 'near' : 'bad';
+}
+
 function minPill(m, target = 120) {
   if (m === null || m === undefined) return el('span', { class: 'muted' }, '-');
-  const cls = m <= target ? 'good' : m <= target * 1.25 ? 'warn' : 'bad';
-  return el('span', { class: `pill ${cls}` }, fmt(m, 1));
+  return el('span', { class: `pill ${minBand(m, target)}` }, fmt(m, 1));
 }
 
 function renderTable(table, columns, rows, onRowClick) {
