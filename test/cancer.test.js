@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { monthsBack, lastDay, validCid, ageAt, keyCheck, buildRows, plan, openState, run } = require('../sender/cancer');
+const { monthsBack, lastDay, validCid, ageAt, sumProbe, missingDiag, keyCheck, buildRows, plan, openState, run } = require('../sender/cancer');
 
 const KEY = 'ab'.repeat(32);
 const at = (s) => Date.parse(`${s}:00+07:00`);
@@ -42,6 +42,15 @@ test('ข้อมูลที่ส่งไม่มีชื่อ HN หร�
   assert.notStrictEqual(other[1].pid, rows[1].pid);
   // เดือนประวัติเดิมส่งเท่าที่จำเป็น
   assert.deepStrictEqual(Object.keys(buildRows({ ...input, detail: false })[0]).sort(), ['code', 'first_date', 'matchable', 'pid']);
+});
+
+test('แยกเดือนที่ไม่มีผู้ป่วยมะเร็ง ออกจากฐานข้อมูลที่ไม่มีรหัสวินิจฉัย', () => {
+  const t = sumProbe([{ visits: 60, diags: '80', blank: '2', letters: 'JI' }, { visits: 40, diags: 30, blank: 0, letters: null }]);
+  assert.deepStrictEqual(t, { visits: 100, diags: 110, blank: 2, letters: 'IJ' });
+  assert.strictEqual(missingDiag('x', t), null);
+  assert.match(missingDiag('x', { visits: 500, diags: 0, blank: 0 }), /500/);
+  assert.match(missingDiag('x', { visits: 500, diags: 500, blank: 500 }), /เพียง 0/);
+  assert.strictEqual(missingDiag('x', { visits: 3, diags: 0, blank: 0 }), null); // น้อยเกินกว่าจะสรุป
 });
 
 test('รอบเวลา: กลางคืนทำเต็มที่ กลางวันทำเฉพาะเครื่องที่ปิดกลางคืนเกิน 3 วัน', () => {

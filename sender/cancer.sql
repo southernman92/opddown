@@ -15,14 +15,31 @@ SELECT MIN(vstdate) AS d FROM ovst WHERE vstdate >= '2000-01-01';
 SELECT o.vn, o.hn, d.icd10 AS code, o.vstdate AS first_date, 0 AS ipd
 FROM ovst o
 JOIN ovstdiag d ON d.vn = o.vn
-WHERE o.vstdate BETWEEN :from AND :to AND d.icd10 LIKE 'C%';
+WHERE o.vstdate BETWEEN :from AND :to AND UPPER(TRIM(d.icd10)) LIKE 'C%';
 
 -- name: ipd
 -- รหัสผู้ป่วยในมักลงหลังจำหน่าย จึงเลือกตามวันจำหน่าย แต่ใช้วันรับไว้เป็นวันที่พบ
 SELECT i.an AS vn, i.hn, d.icd10 AS code, i.regdate AS first_date, 1 AS ipd
 FROM ipt i
 JOIN iptdiag d ON d.an = i.an
-WHERE i.dchdate BETWEEN :from AND :to AND d.icd10 LIKE 'C%';
+WHERE i.dchdate BETWEEN :from AND :to AND UPPER(TRIM(d.icd10)) LIKE 'C%';
+
+-- name: probe_opd
+-- ใช้เมื่อไม่พบรหัสมะเร็งเลยทั้งเดือน เพื่อแยก "ไม่มีผู้ป่วยมะเร็ง" ออกจาก "ฐานข้อมูลไม่มีรหัสวินิจฉัย" (นับอย่างเดียว)
+SELECT COUNT(DISTINCT o.vn) AS visits, COUNT(d.vn) AS diags,
+       COALESCE(SUM(d.vn IS NOT NULL AND TRIM(COALESCE(d.icd10, '')) = ''), 0) AS blank,
+       GROUP_CONCAT(DISTINCT UPPER(LEFT(TRIM(d.icd10), 1)) SEPARATOR '') AS letters
+FROM ovst o
+LEFT JOIN ovstdiag d ON d.vn = o.vn
+WHERE o.vstdate BETWEEN :from AND :to;
+
+-- name: probe_ipd
+SELECT COUNT(DISTINCT i.an) AS visits, COUNT(d.an) AS diags,
+       COALESCE(SUM(d.an IS NOT NULL AND TRIM(COALESCE(d.icd10, '')) = ''), 0) AS blank,
+       GROUP_CONCAT(DISTINCT UPPER(LEFT(TRIM(d.icd10), 1)) SEPARATOR '') AS letters
+FROM ipt i
+LEFT JOIN iptdiag d ON d.an = i.an
+WHERE i.dchdate BETWEEN :from AND :to;
 
 -- name: refer
 -- ส่งต่อออกจาก visit ที่มีรหัสมะเร็ง (ผู้ป่วยใน referout.vn เก็บเลข AN)

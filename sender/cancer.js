@@ -165,6 +165,22 @@ async function run({ state, save }, months, todo, sendMonth, { now = Date.now, p
   return failed === 0;
 }
 
+/** รวมผลนับของ probe หลายช่วงวัน */
+function sumProbe(rows) {
+  const t = { visits: 0, diags: 0, blank: 0, letters: '' };
+  for (const r of rows) {
+    for (const k of ['visits', 'diags', 'blank']) t[k] += Number(r[k]);
+    t.letters = [...new Set(t.letters + (r.letters || ''))].sort().join('');
+  }
+  return t;
+}
+
+/** ข้อความเมื่อมีผู้มารับบริการแต่ฐานข้อมูลไม่มีรหัสวินิจฉัยให้ใช้ (null = ปกติ แค่ไม่มีผู้ป่วยมะเร็ง) */
+function missingDiag(name, t) {
+  return t.visits >= 50 && t.diags - t.blank < t.visits * 0.1
+    ? `${name} มี ${t.visits} ครั้ง แต่มีรหัสวินิจฉัยเพียง ${t.diags - t.blank} รายการ` : null;
+}
+
 /** ตรวจความพร้อมด้วย EXPLAIN: บอกว่าตารางครบและใช้ index หรือไม่ โดยไม่อ่านข้อมูลรายคน (อ่านเพียงรหัส รพ. และวันที่ visit ล่าสุด) */
 async function checkDb(conn, sql) {
   const [[v]] = await conn.query('SELECT VERSION() AS v');
@@ -227,7 +243,17 @@ async function main() {
       dateStrings: true,
       charset: 'utf8mb4',
     });
-    const query = async (name, p) => (await conn.query(sql[name], p))[0];
+    const spent = {}; // เวลารวมของแต่ละคำสั่ง ใช้หาจุดที่ช้าตอน --dry-run
+    const query = async (name, p) => {
+      const t0 = Date.now();
+      try {
+        return (await conn.query(sql[name], p))[0];
+      } finally {
+        const s = (spent[name] ??= { n: 0, ms: 0, max: 0 });
+        const ms = Date.now() - t0;
+        s.n++; s.ms += ms; s.max = Math.max(s.max, ms);
+      }
+    };
     // หยุดคำสั่งที่นานเกิน 30 วินาทีเอง (MariaDB / MySQL 5.7+ ; รุ่นเก่ากว่านี้ไม่มีตัวเลือกนี้)
     for (const q of ['SET SESSION max_statement_time = 30', 'SET SESSION max_execution_time = 30000']) await conn.query(q).catch(() => {});
     if (check) return await checkDb(conn, sql);
@@ -245,12 +271,25 @@ async function main() {
     const readMonth = async (month) => {
       const detail = month >= countFrom.slice(0, 7);
       const diags = [];
-      for (let i = 1; i <= Number(lastDay(month).slice(8)); i++) {
-        const day = `${month}-${String(i).padStart(2, '0')}`;
-        diags.push(...(await query('opd', { from: day, to: day })));
-        await sleep(50);
-      }
+      const daily = async (name) => {
+        const out = [];
+        for (let i = 1; i <= Number(lastDay(month).slice(8)); i++) {
+          const day = `${month}-${String(i).padStart(2, '0')}`;
+          out.push(...(await query(name, { from: day, to: day })));
+          await sleep(50);
+        }
+        return out;
+      };
+      diags.push(...(await daily('opd')));
       diags.push(...(await query('ipd', { from: `${month}-01`, to: lastDay(month) })));
+      if (!diags.length && sql.probe_opd && sql.probe_ipd) {
+        const opd = sumProbe(await daily('probe_opd'));
+        const ipd = sumProbe(await query('probe_ipd', { from: `${month}-01`, to: lastDay(month) }));
+        if (dryRun) for (const [n, t] of [['ผู้ป่วยนอก', opd], ['ผู้ป่วยใน', ipd]]) console.log(`ไม่พบรหัสมะเร็ง ตรวจเพิ่ม: ${n} ${t.visits} ครั้ง · รหัสวินิจฉัย ${t.diags} รายการ (ว่าง ${t.blank}) · ตัวแรกของรหัสที่พบ ${t.letters || '-'}`);
+        const why = [missingDiag('ผู้ป่วยนอก', opd), missingDiag('ผู้ป่วยใน', ipd)].filter(Boolean).join(' และ ');
+        // ไม่ส่งเดือนว่างที่เกิดจากฐานข้อมูลไม่ครบ มิฉะนั้นจะถูกนับว่าส่งแล้ว
+        if (why) throw new Error(`${month}: ${why} ฐานข้อมูลนี้อาจไม่ครบหรือเก็บรหัสไว้ที่อื่น`);
+      }
       let refers = [];
       if (detail && diags.length) {
         try {
@@ -269,6 +308,7 @@ async function main() {
       const rows = await readMonth(month);
       const n = (f) => rows.filter(f).length;
       console.log(`รพ. ${hospcode} เดือน ${month}: ${rows.length} รายการ จาก ${new Set(rows.map((r) => r.pid)).size} คน (ไม่มีเลขบัตรที่ใช้ได้ ${n((r) => !r.matchable)} · ไม่ทราบอำเภอ ${n((r) => !r.district)} · ผู้ป่วยใน ${n((r) => r.ipd)} · พบรหัสวันเดียวในเดือนนี้ ${n((r) => !r.ipd && r.last_date === r.first_date)} · ส่งต่อ ${n((r) => r.referred)}) ใช้เวลา ${((Date.now() - t0) / 1000).toFixed(1)} วินาที`);
+      console.log(`เวลาแยกตามคำสั่ง: ${Object.entries(spent).map(([k, s]) => `${k} ${(s.ms / 1000).toFixed(1)} วิ (${s.n} ครั้ง นานสุด ${(s.max / 1000).toFixed(1)})`).join(' · ')}`);
       if (argv.includes('--sample')) console.log('ตัวอย่างข้อมูลที่จะส่ง:', JSON.stringify(rows.slice(0, 2), null, 2));
       return;
     }
@@ -298,4 +338,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { monthsBack, lastDay, validCid, ageAt, keyCheck, buildRows, plan, openState, run };
+module.exports = { monthsBack, lastDay, validCid, ageAt, sumProbe, missingDiag, keyCheck, buildRows, plan, openState, run };
