@@ -155,6 +155,7 @@ function computeSteps(visit, stamps = []) {
     if (exams.length) drug = got - Math.max(...exams);
   }
   return {
+    complete: isComplete(visit, byStage, ok(total)),
     total: ok(total),
     wait_scr: ok(SCR && start !== null ? min(SCR, 0) - start : null),
     scr: span('SCR'),
@@ -171,4 +172,16 @@ function isKpiVisit(v) {
   return v.clinic_type !== 'E' && String(v.service_type) !== '5';
 }
 
-module.exports = { parseTime, formatTime, normalizeTime, normalizeDate, computeUsage, computeSteps, isKpiVisit, unionMinutes };
+/**
+ * ข้อมูลครบถ้วน (เชื่อถือได้) ตามแนวทาง 22 ธ.ค. 2569 : ค่าเฉลี่ยและร้อยละ 120 นาที คิดเฉพาะ visit ที่มีเวลาครบ
+ * เอกสารไม่ได้ระบุรายชื่อขั้นตอนที่ต้องมี ระบบนี้ใช้ คัดกรอง (SCR) + พบแพทย์ (PE) และเวลารวมไม่เกิน 24 ชม.
+ * ไม่บังคับรับยา/Lab/X-ray เพราะผู้ป่วยบางรายไม่ต้องใช้ · ER และ Telemedicine ไม่ใช้เกณฑ์ OPD นี้ ขอเพียงมีเวลาอย่างน้อย 1 ขั้นตอน
+ * @param stages object ที่มี key เป็น stage_code ซึ่งมีเวลาเริ่ม-สิ้นสุดถูกต้อง
+ * @param total เวลารวม (นาที)
+ */
+function isComplete(visit, stages, total) {
+  if (!stages || total === null || total === undefined || total > MAX_STEP_MIN) return false;
+  return isKpiVisit(visit) ? 'SCR' in stages && 'PE' in stages : Object.keys(stages).length > 0;
+}
+
+module.exports = { isComplete, parseTime, formatTime, normalizeTime, normalizeDate, computeUsage, computeSteps, isKpiVisit, unionMinutes };

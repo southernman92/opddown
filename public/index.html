@@ -60,6 +60,7 @@
       </label>
       <label>เป้าหมาย (นาที) <input type="number" name="target" value="120" min="10" max="600" style="width:90px"></label>
       <label class="check"><input type="checkbox" name="kpi_only" checked> &nbsp;ไม่รวม ER / Telemedicine</label>
+      <label class="check"><input type="checkbox" name="complete_only" checked> &nbsp;เฉพาะข้อมูลครบถ้วน</label>
       <button type="submit">แสดงผล</button>
       <button type="button" class="ghost" id="btnToday">วันนี้</button>
       <button type="button" class="ghost" id="btnMonth">เดือนนี้</button>
@@ -72,7 +73,7 @@
     <section class="grid">
       <div class="card span-7">
         <h2>ระยะเวลาเฉลี่ยรายโรงพยาบาล</h2>
-        <p class="desc">ตั้งแต่ลงทะเบียน (หรือเวลานัด) ถึงสิ้นสุดบริการ · เส้นประ = เป้าหมาย</p>
+        <p class="desc">ตั้งแต่ลงทะเบียน (หรือเวลานัด) ถึงสิ้นสุดบริการ · เส้นประ = เป้าหมาย · สี: เขียว ≤ 60 · เหลือง 61–90 · ส้ม 91–120 · แดง &gt; 120 นาที (ปรับตามเป้าหมายที่เลือก)</p>
         <div class="chart-box tall"><canvas id="chHosp"></canvas></div>
       </div>
       <div class="card span-5">
@@ -128,7 +129,7 @@
     <div class="body" id="dlgBody"></div>
   </dialog>
 
-  <footer>ข้อมูลส่งจากระบบ HIS ของโรงพยาบาลผ่าน API มาตรฐาน MOPH HIS Connect (Service Time) · ตามเอกสารกองบริหารการสาธารณสุข 15 ธ.ค. 2569</footer>
+  <footer>ข้อมูลส่งจากระบบ HIS ของโรงพยาบาลผ่าน API มาตรฐาน MOPH HIS Connect (Service Time) · อ้างอิงแนวทางกองบริหารการสาธารณสุข 22 ธ.ค. 2569 (MOPH HIS Connect v3.11.5) · โครงสร้างข้อมูลและ API ตามเอกสารการพัฒนาลดรอคอย 15 ธ.ค. 2569</footer>
 
   <script src="/vendor/chart.umd.min.js"></script>
   <script src="/common.js"></script>

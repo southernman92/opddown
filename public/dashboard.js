@@ -1,9 +1,9 @@
 'use strict';
-/* global Chart, el, fmt, thDate, todayISO, apiFetch, pctPill, minPill, renderTable */
+/* global Chart, el, fmt, thDate, todayISO, apiFetch, pctPill, minPill, minBand, renderTable */
 (function () {
   const form = document.getElementById('filters');
   const charts = {};
-  const C = { good: '#16a34a', warn: '#d97706', bad: '#dc2626', brand: '#5b21b6', brand2: '#7c3aed', blue: '#2563eb', gray: '#94a3b8' };
+  const C = { good: '#16a34a', ok: '#facc15', near: '#f97316', warn: '#d97706', bad: '#dc2626', brand: '#5b21b6', brand2: '#7c3aed', blue: '#2563eb', gray: '#94a3b8' };
   Chart.defaults.font.family = getComputedStyle(document.documentElement).fontFamily;
   Chart.defaults.font.size = 12.5;
   Chart.defaults.maintainAspectRatio = false;
@@ -19,6 +19,7 @@
       if (form[k].value) p.set(k, form[k].value);
     }
     p.set('kpi_only', form.kpi_only.checked ? '1' : '0');
+    p.set('complete_only', form.complete_only.checked ? '1' : '0');
     return p;
   }
 
@@ -27,14 +28,15 @@
     charts[id] = new Chart(document.getElementById(id), config);
   }
 
-  const colorFor = (m, target) => (m === null ? C.gray : m <= target ? C.good : m <= target * 1.25 ? C.warn : C.bad);
+  const colorFor = (m, target) => C[minBand(m, target)] || C.gray;
 
   function renderKpis(o, target) {
     const box = document.getElementById('kpis');
     const kpi = (label, value, unit, hint, accent) =>
       el('div', { class: `kpi${accent ? ' accent' : ''}` }, el('div', { class: 'label' }, label), el('div', { class: 'value' }, value, unit ? el('small', {}, unit) : null), hint ? el('div', { class: 'hint' }, hint) : null);
     box.replaceChildren(
-      kpi('จำนวน Visit', fmt(o.visits), 'ครั้ง', `มีเวลาครบ ${fmt(o.measured)} ครั้ง`),
+      kpi('จำนวน Visit', fmt(o.visits), 'ครั้ง', 'นับทุก visit ที่ส่งมา'),
+      kpi('ข้อมูลครบถ้วน', fmt(o.pct_complete, 1), '%', `${fmt(o.complete)} จาก ${fmt(o.visits)} ครั้ง มีเวลาคัดกรองและพบแพทย์`),
       kpi(`ผ่านเป้าหมาย ≤ ${target} นาที`, o.pct_within === null ? '-' : fmt(o.pct_within, 1), '%', `${fmt(o.within_target)} จาก ${fmt(o.measured)} visit`, true),
       kpi('เวลาเฉลี่ย', fmt(o.avg, 1), 'นาที', `มัธยฐาน ${fmt(o.median, 0)} · P90 ${fmt(o.p90, 0)} นาที`),
       kpi('เวลารับบริการจริง (เฉลี่ย)', fmt(o.avg_service, 1), 'นาที', 'ผลรวมช่วงเวลาที่มีบันทึก stage'),
@@ -143,6 +145,7 @@
   function statCols(t) {
     return [
       { label: 'Visit', num: true, render: (r) => fmt(r.visits) },
+      { label: 'ข้อมูลครบ', num: true, render: (r) => (r.pct_complete === null ? '-' : `${fmt(r.pct_complete, 1)}%`) },
       { label: 'เฉลี่ย (นาที)', num: true, render: (r) => minPill(r.avg, t) },
       { label: 'มัธยฐาน', num: true, render: (r) => fmt(r.median, 0) },
       { label: 'P90', num: true, render: (r) => fmt(r.p90, 0) },
@@ -169,9 +172,9 @@
         loadClinics().then(load);
       },
     );
-    renderTable(document.getElementById('tbTriage'), [{ label: 'Triage', key: 'name' }, ...statCols(t).slice(0, 2), statCols(t)[4]], r.by_triage);
-    renderTable(document.getElementById('tbService'), [{ label: 'ประเภท', key: 'name' }, ...statCols(t).slice(0, 2), statCols(t)[4]], r.by_service_type);
-    renderTable(document.getElementById('tbClinicType'), [{ label: 'ประเภท', key: 'name' }, ...statCols(t).slice(0, 2), statCols(t)[4]], r.by_clinic_type);
+    renderTable(document.getElementById('tbTriage'), [{ label: 'Triage', key: 'name' }, ...statCols(t).slice(0, 3), statCols(t)[5]], r.by_triage);
+    renderTable(document.getElementById('tbService'), [{ label: 'ประเภท', key: 'name' }, ...statCols(t).slice(0, 3), statCols(t)[5]], r.by_service_type);
+    renderTable(document.getElementById('tbClinicType'), [{ label: 'ประเภท', key: 'name' }, ...statCols(t).slice(0, 3), statCols(t)[5]], r.by_clinic_type);
     renderTable(
       document.getElementById('tbClinic'),
       [{ label: 'โรงพยาบาล', key: 'hospname' }, { label: 'ห้องตรวจ', render: (c) => `${c.clinic_name} (${c.clinic_code})` }, ...statCols(t)],
@@ -306,6 +309,7 @@
     setRange(q.get('date_from') || `${weekAgo.getFullYear()}-${p(weekAgo.getMonth() + 1)}-${p(weekAgo.getDate())}`, q.get('date_to') || t);
     for (const k of ['service_type', 'clinic_type', 'target']) if (q.get(k)) form[k].value = q.get(k);
     if (q.get('kpi_only') === '0') form.kpi_only.checked = false;
+    if (q.get('complete_only') === '0') form.complete_only.checked = false;
     await loadHospitals();
     if (q.get('hospcode')) {
       form.hospcode.value = q.get('hospcode');

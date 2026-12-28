@@ -1,6 +1,6 @@
 'use strict';
 const ref = require('./reference');
-const { normalizeDate, parseTime } = require('./calc');
+const { normalizeDate, parseTime, isComplete } = require('./calc');
 
 const stageName = Object.fromEntries(ref.staging.map((s) => [s.stage_code, s.stage_name]));
 const triageName = Object.fromEntries(ref.triage.map((s) => [s.triage_code, `${s.triage_code} ${s.color}`]));
@@ -18,13 +18,16 @@ function quantile(sorted, q) {
 const r1 = (n) => (n === null || n === undefined || isNaN(n) ? null : Math.round(n * 10) / 10);
 
 function stats(list, target) {
-  const mins = list.map((v) => v.minute_usage).filter((m) => m !== null && m !== undefined).sort((a, b) => a - b);
+  const complete = list.filter((v) => v.complete).length;
+  const mins = list.filter((v) => v.counted).map((v) => v.minute_usage).filter((m) => m !== null && m !== undefined).sort((a, b) => a - b);
   const n = mins.length;
   const sum = mins.reduce((a, b) => a + b, 0);
   const within = mins.filter((m) => m <= target).length;
   return {
     visits: list.length,
     measured: n,
+    complete,
+    pct_complete: list.length ? r1((complete * 100) / list.length) : null,
     avg: n ? r1(sum / n) : null,
     median: r1(quantile(mins, 0.5)),
     p90: r1(quantile(mins, 0.9)),
@@ -86,10 +89,16 @@ function makeDashboard(db) {
         LEFT JOIN lib_opd_clinic c ON c.hospcode = v.hospcode AND c.clinic_code = v.clinic_code
         WHERE ${f.where}`)
       .all(...f.args);
-    for (const v of visits) v.detail = v.minute_usage_detail ? JSON.parse(v.minute_usage_detail) : null;
+    // ค่าเริ่มต้นคิดเวลาเฉพาะ visit ที่ข้อมูลครบถ้วน (complete_only=0 เพื่อคิดทุก visit) ส่วนจำนวน visit นับทั้งหมดเสมอ
+    const completeOnly = String(q.complete_only ?? '1') !== '0';
+    for (const v of visits) {
+      v.detail = v.minute_usage_detail ? JSON.parse(v.minute_usage_detail) : null;
+      v.complete = isComplete(v, v.detail && v.detail.stages, v.minute_usage);
+      v.counted = v.complete || !completeOnly;
+    }
 
     const overall = stats(visits, target);
-    const withDetail = visits.filter((v) => v.detail);
+    const withDetail = visits.filter((v) => v.counted && v.detail);
     overall.avg_wait = withDetail.length ? r1(withDetail.reduce((a, v) => a + v.detail.wait, 0) / withDetail.length) : null;
     overall.avg_service = withDetail.length ? r1(withDetail.reduce((a, v) => a + v.detail.service, 0) / withDetail.length) : null;
     overall.with_investigation = visits.filter((v) => v.investigation > 0).length;
@@ -159,7 +168,7 @@ function makeDashboard(db) {
       .slice(0, 30);
 
     const longest = visits
-      .filter((v) => v.minute_usage !== null)
+      .filter((v) => v.counted && v.minute_usage !== null)
       .sort((a, b) => b.minute_usage - a.minute_usage)
       .slice(0, 20)
       .map((v) => ({
@@ -179,7 +188,7 @@ function makeDashboard(db) {
       }));
 
     return {
-      filter: { date_from: f.date_from, date_to: f.date_to, hospcode: q.hospcode || null, target, kpi_only: String(q.kpi_only ?? '1') !== '0' },
+      filter: { date_from: f.date_from, date_to: f.date_to, hospcode: q.hospcode || null, target, kpi_only: String(q.kpi_only ?? '1') !== '0', complete_only: completeOnly },
       overall,
       by_hospital,
       by_stage,

@@ -16,7 +16,7 @@
     <div class="navbar">
       <div class="titles">
         <h1>คู่มือ API ส่งข้อมูลระยะเวลารอคอยผู้ป่วยนอก</h1>
-        <div class="sub">รูปแบบเดียวกับ MOPH HIS Connect (Production: https://nrefer.moph.go.th/api/his)</div>
+        <div class="sub">รูปแบบเดียวกับ MOPH HIS Connect (Production: https://nrefer.moph.go.th/api/his) · อ้างอิงแนวทาง 22 ธ.ค. 2569 (v3.11.5) และเอกสารการพัฒนาลดรอคอย 15 ธ.ค. 2569</div>
       </div>
       <nav>
       <a href="/">Dashboard</a>
@@ -107,6 +107,7 @@
         <li><b>minute_usage_detail</b> = เวลารวมแยก stage, เวลารับบริการจริง (union ของช่วงเวลาทุก stage) และเวลารอคอยระหว่างขั้นตอน</li>
         <li><b>consult</b> = จำนวน stage CONS · <b>investigation</b> = จำนวน stage LAB, XRAY, PATHO, CYTO</li>
         <li>ตัวชี้วัด OPD 120 นาทีใน Dashboard ไม่นับ ER (clinic_type E) และ Telemedicine (service_type 5) โดยค่าเริ่มต้น</li>
+        <li><b>ข้อมูลครบถ้วน</b>: Dashboard คิดเวลาเฉลี่ยและร้อยละที่ผ่านเป้าหมายเฉพาะ visit ที่มีทั้ง stage <code>SCR</code> และ <code>PE</code> และเวลารวมไม่เกิน 24 ชั่วโมง visit ที่ขาดขั้นตอนยังรับไว้และนับในจำนวน visit</li>
       </ul>
     </section>
   </main>
