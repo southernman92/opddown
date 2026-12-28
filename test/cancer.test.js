@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { monthsBack, lastDay, validCid, ageAt, sampleDays, sumProbe, missingDiag, keyCheck, buildRows, plan, openState, run } = require('../sender/cancer');
+const { monthsBack, lastDay, validCid, ageAt, sampleDays, sumProbe, missingDiag, lowVolume, keyCheck, buildRows, plan, openState, run } = require('../sender/cancer');
 
 const KEY = 'ab'.repeat(32);
 const at = (s) => Date.parse(`${s}:00+07:00`);
@@ -47,10 +47,37 @@ test('ข้อมูลที่ส่งไม่มีชื่อ HN หร�
 test('แยกเดือนที่ไม่มีผู้ป่วยมะเร็ง ออกจากฐานข้อมูลที่ไม่มีรหัสวินิจฉัย', () => {
   const t = sumProbe([{ visits: 60, diags: '80', blank: '2', letters: 'JI' }, { visits: 40, diags: 30, blank: 0, letters: null }]);
   assert.deepStrictEqual(t, { visits: 100, diags: 110, blank: 2, letters: 'IJ' });
-  assert.strictEqual(missingDiag('x', t), null);
-  assert.match(missingDiag('x', { visits: 500, diags: 0, blank: 0 }), /500/);
-  assert.match(missingDiag('x', { visits: 500, diags: 500, blank: 500 }), /เพียง 0/);
-  assert.strictEqual(missingDiag('x', { visits: 3, diags: 0, blank: 0 }), null); // น้อยเกินกว่าจะสรุป
+  assert.strictEqual(missingDiag(t), null);
+  assert.match(missingDiag({ visits: 500, diags: 0, blank: 0 }), /500/);
+  assert.match(missingDiag({ visits: 500, diags: 500, blank: 500 }), / 0 รายการ/);
+  assert.strictEqual(missingDiag({ visits: 3, diags: 0, blank: 0 }), null); // น้อยเกินกว่าจะสรุป
+});
+
+test('เดือนที่รหัสวินิจฉัยหายไปบางส่วน (ตัวเลขผู้ป่วยในจริงของ รพ. หนึ่ง ปี 2569)', () => {
+  const n = [1614, 1575, 1587, 1402, 1239, 1420, 93, 0, 5, 37, 7];
+  const low = n.map((x, i) => Boolean(lowVolume('', x, [1500, 1450, 1550, 1480, 1520, 1500, ...n.slice(0, i)])));
+  assert.deepStrictEqual(low, [false, false, false, false, false, false, true, true, true, true, true]);
+  assert.strictEqual(lowVolume('', 0, [3, 5, 2]), null); // รพ. เล็กหรือไม่มีผู้ป่วยใน
+  assert.strictEqual(lowVolume('', 0, []), null);
+});
+
+test('เดือนที่ข้อมูลขาดไม่หยุดเดือนอื่น และเมื่อครบแล้วส่งซ้ำ 12 เดือนสัปดาห์ละครั้ง', async () => {
+  const st = tmpState();
+  const months = monthsBack('2025-01', '2026-12');
+  let sent = [];
+  const bad = new Set(['2026-12', '2026-11', '2026-10', '2026-09']);
+  const send = async (m) => {
+    if (bad.has(m)) throw Object.assign(new Error('ขาด'), { incomplete: true });
+    sent.push(m);
+    return 1;
+  };
+  const go = async (day) => { sent = []; await run(st, months, { refresh: true, history: Infinity }, send, { ...quiet, now: () => NIGHT + day * 86400000 }); return sent.length; };
+  assert.strictEqual(await go(0), 20);
+  assert.strictEqual(st.state.historyDone, false);
+  bad.clear();
+  assert.strictEqual(await go(1), 4); // เดือนที่เคยขาดส่งได้เอง
+  assert.strictEqual(await go(2), 3);
+  assert.strictEqual(await go(8), 12);
 });
 
 test('วันตัวอย่างเป็นวันพุธที่ 2 และ 3 ของเดือน', () => {

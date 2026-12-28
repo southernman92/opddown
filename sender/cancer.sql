@@ -38,7 +38,7 @@ JOIN iptdiag d ON d.an = i.an
 WHERE i.dchdate BETWEEN :from AND :to AND UPPER(TRIM(d.icd10)) LIKE 'C%';
 
 -- name: probe_opd
--- ใช้เมื่อไม่พบรหัสมะเร็งเลยทั้งเดือน เพื่อแยก "ไม่มีผู้ป่วยมะเร็ง" ออกจาก "ฐานข้อมูลไม่มีรหัสวินิจฉัย" (นับอย่างเดียว)
+-- วันตัวอย่าง: ใช้แยก "ไม่มีผู้ป่วยมะเร็ง" ออกจาก "ฐานข้อมูลไม่มีรหัสวินิจฉัย" (นับอย่างเดียว)
 SELECT COUNT(DISTINCT o.vn) AS visits, COUNT(d.vn) AS diags,
        COALESCE(SUM(d.vn IS NOT NULL AND TRIM(COALESCE(d.icd10, '')) = ''), 0) AS blank,
        GROUP_CONCAT(DISTINCT UPPER(LEFT(TRIM(d.icd10), 1)) SEPARATOR '') AS letters
@@ -46,12 +46,14 @@ FROM ovst o
 LEFT JOIN ovstdiag d ON d.vn = o.vn
 WHERE o.vstdate BETWEEN :from AND :to;
 
--- name: probe_ipd
-SELECT COUNT(DISTINCT i.an) AS visits, COUNT(d.an) AS diags,
-       COALESCE(SUM(d.an IS NOT NULL AND TRIM(COALESCE(d.icd10, '')) = ''), 0) AS blank,
-       GROUP_CONCAT(DISTINCT UPPER(LEFT(TRIM(d.icd10), 1)) SEPARATOR '') AS letters
+-- name: volume_opd
+-- จำนวนรหัสวินิจฉัยทั้งเดือน เทียบกับเดือนก่อน ๆ ของ รพ. เดียวกัน เพื่อหาเดือนที่ข้อมูลขาด
+SELECT COUNT(*) AS n FROM ovstdiag WHERE vstdate BETWEEN :from AND :to;
+
+-- name: volume_ipd
+SELECT COUNT(*) AS n
 FROM ipt i
-LEFT JOIN iptdiag d ON d.an = i.an
+JOIN iptdiag d ON d.an = i.an
 WHERE i.dchdate BETWEEN :from AND :to;
 
 -- name: refer

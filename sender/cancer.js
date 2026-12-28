@@ -4,12 +4,13 @@
  * ส่งข้อมูลผู้ป่วยมะเร็ง (ICD-10 C00-C97) ไประบบข้อมูลผู้ป่วยมะเร็ง จังหวัดตรัง
  *  - ทำงานเฉพาะ รพ. ที่ตั้ง CANCER_API_URL ใน sender/.env
  *  - ไม่ส่งชื่อ HN หรือเลขบัตรประชาชน: แปลงเลขบัตรเป็นรหัสลับ (HMAC-SHA256 ด้วย CANCER_ID_KEY) ในเครื่องนี้ก่อน
- *  - ส่งทีละเดือน: ทุกคืนส่ง 3 เดือนล่าสุดใหม่ แล้วไล่ส่งประวัติเดิมย้อนหลังจนครบ
+ *  - ส่งทีละเดือน: ทุกคืนส่ง 3 เดือนล่าสุดใหม่ (สัปดาห์ละครั้งส่ง 12 เดือน เผื่อลงรหัสช้า) แล้วไล่ส่งประวัติเดิมย้อนหลังจนครบ
  *    (เดือนก่อน count_from ส่งเฉพาะรหัสลับ รหัสโรค และวันที่ เพื่อใช้ตัดคนที่ไม่ใช่รายใหม่)
  *
  *   node sender/cancer.js --check                       # ตรวจตารางและภาระของคำสั่ง ไม่อ่านข้อมูลผู้ป่วย ไม่ส่งข้อมูล
  *   node sender/cancer.js --dry-run [--month 2026-11]   # นับสิ่งที่จะส่ง ไม่ส่งจริง (เพิ่ม --sample เพื่อดูตัวอย่างข้อมูล)
  *   node sender/cancer.js --month 2026-11               # ส่งเดือนที่ระบุทันที
+ *     เดือนที่รหัสวินิจฉัยขาดผิดปกติจะไม่ถูกส่ง ถ้าตรวจแล้วว่าถูกต้องจริง เติม --force
  *   node sender/cancer.js                               # ส่ง 3 เดือนล่าสุดและประวัติที่ค้างทันที
  *   --auto = เรียกจาก send.js ตามรอบเวลา (ทำงานเองช่วง 20:00-06:00)
  */
@@ -23,6 +24,8 @@ const { gitVersion } = require('../src/version');
 
 const HOUR = 3600000;
 const REFRESH_MONTHS = 3;
+const DEEP_MONTHS = 12;
+const DEEP_EVERY = 164 * HOUR; // 7 วัน หักเผื่อเวลาเริ่มไม่ตรงกัน
 const REFRESH_EVERY = 20 * HOUR;
 const PATIENCE = 72 * HOUR;
 const BUDGET = 1.25 * HOUR; // รอบ 01:00 ต้องจบก่อนงานอัปเดต 02:30
@@ -132,12 +135,14 @@ function openState(target, now, file = STATE_FILE) {
  */
 async function run({ state, save }, months, todo, sendMonth, { now = Date.now, pause = 500, touch = () => {}, log = console.log } = {}) {
   const started = now();
-  const recent = months.slice(0, REFRESH_MONTHS);
   const missing = () => months.filter((m) => !state.done.includes(m));
+  const deep = todo.refresh && started - (state.deepAt || 0) > DEEP_EVERY;
+  const recent = months.slice(0, deep ? DEEP_MONTHS : REFRESH_MONTHS);
   const older = missing().filter((m) => !recent.includes(m));
   const queue = [...(todo.refresh ? recent : []), ...(todo.history === Infinity ? older : older.slice(0, todo.history))];
   let sent = 0;
   let failed = 0;
+  let short = 0; // เดือนที่ข้อมูลใน HOSxP ยังขาด
   let streak = 0;
   for (const m of queue) {
     if (now() - started > BUDGET) break;
@@ -151,21 +156,23 @@ async function run({ state, save }, months, todo, sendMonth, { now = Date.now, p
       save();
       if (recent.includes(m)) log(`มะเร็ง ${m}: ส่ง ${n} รายการ`);
     } catch (e) {
-      failed++;
+      if (e.incomplete) short++;
+      else failed++;
       log(`มะเร็ง ${m}: ส่งไม่สำเร็จ จะลองใหม่รอบถัดไป: ${describeError(e)}`);
-      if (e.fatal || ++streak >= 3) break;
+      if (e.fatal || (!e.incomplete && ++streak >= 3)) break; // ข้อมูลขาดเป็นรายเดือน ส่งเดือนอื่นต่อได้
     }
     await new Promise((ok) => setTimeout(ok, pause)); // ลดภาระฐานข้อมูล HIS
   }
   if (todo.refresh && !failed) state.refreshedAt = started;
+  if (deep && !failed) state.deepAt = started;
   if (inWindow(started)) state.lastNight = started;
   save();
   const left = missing().length;
   log(`มะเร็ง: รอบนี้ส่ง ${sent} เดือน ${left ? `เหลือประวัติเดิม ${left} เดือน จะทำต่อเองรอบถัดไป` : 'ประวัติเดิมครบแล้ว'}`);
-  return failed === 0;
+  return failed + short === 0;
 }
 
-/** รวมผลนับของ probe หลายช่วงวัน */
+/** รวมผลนับของ probe หลายวัน */
 function sumProbe(rows) {
   const t = { visits: 0, diags: 0, blank: 0, letters: '' };
   for (const r of rows) {
@@ -175,10 +182,17 @@ function sumProbe(rows) {
   return t;
 }
 
-/** ข้อความเมื่อมีผู้มารับบริการแต่ฐานข้อมูลไม่มีรหัสวินิจฉัยให้ใช้ (null = ปกติ แค่ไม่มีผู้ป่วยมะเร็ง) */
-function missingDiag(name, t) {
-  return t.visits >= 50 && t.diags - t.blank < t.visits * 0.1
-    ? `${name} มี ${t.visits} ครั้ง แต่มีรหัสวินิจฉัยเพียง ${t.diags - t.blank} รายการ` : null;
+/** มีผู้มารับบริการแต่แทบไม่มีรหัสวินิจฉัย (null = ปกติ) */
+function missingDiag(t) {
+  const coded = t.diags - t.blank;
+  return t.visits >= 50 && coded < t.visits * 0.1 ? `วันตัวอย่างมีผู้ป่วยนอก ${t.visits} ครั้ง แต่มีรหัสวินิจฉัย ${coded} รายการ` : null;
+}
+
+/** จำนวนรหัสของเดือนนี้ต่ำกว่า 30% ของระดับปกติ (เปอร์เซ็นไทล์ที่ 75 ของเดือนก่อน ๆ ทนต่อการขาดหลายเดือนติดกัน) */
+function lowVolume(name, n, previous) {
+  const sorted = [...previous].sort((a, b) => a - b);
+  const usual = sorted[Math.floor((sorted.length - 1) * 0.75)] || 0;
+  return usual >= 100 && n < usual * 0.3 ? `รหัสวินิจฉัย${name}มี ${n} รายการ จากปกติราว ${usual}` : null;
 }
 
 /** วันพุธที่ 2 และ 3 ของเดือน ใช้เป็นวันตัวอย่างเทียบวันที่ของสองตาราง */
@@ -222,6 +236,7 @@ async function main() {
   const argv = process.argv.slice(2);
   const auto = argv.includes('--auto');
   const check = argv.includes('--check');
+  const force = argv.includes('--force');
   const dryRun = check || argv.includes('--dry-run');
   const only = argv.includes('--month') ? argv[argv.indexOf('--month') + 1] || '' : null;
   if (only !== null && !/^20\d\d-(0[1-9]|1[0-2])$/.test(only)) throw new Error('--month ต้องเป็นเดือน ค.ศ. รูปแบบ YYYY-MM');
@@ -299,6 +314,36 @@ async function main() {
       }
       return n >= 20 ? 'opd_fast' : 'opd';
     };
+    // จำนวนรหัสต่อเดือน จำเฉพาะเดือนเก่าไว้ในไฟล์สถานะ จะได้ไม่ต้องนับใหม่ทุกคืน
+    const current = thaiMonth(Date.now());
+    const volumes = (st.state.volumes ??= {});
+    const volume = async (kind, month) => {
+      const k = `${kind}|${month}`;
+      if (volumes[k] !== undefined) return volumes[k];
+      const n = Number((await query(kind, { from: `${month}-01`, to: lastDay(month) }))[0].n);
+      if (month < monthsBack('2000-01', current)[DEEP_MONTHS]) volumes[k] = n;
+      return n;
+    };
+    /** เหตุผลที่เดือนนี้น่าจะขาดรหัสวินิจฉัย หรือ null */
+    const incomplete = async (month, dated, empty) => {
+      const out = [];
+      if (sql.probe_opd) {
+        const rows = [];
+        for (const day of sampleDays(month)) rows.push(...(await query('probe_opd', { from: day, to: day })));
+        const t = sumProbe(rows);
+        if (dryRun && empty) console.log(`ไม่พบรหัสมะเร็งทั้งเดือน วันตัวอย่าง ${sampleDays(month).join(' และ ')}: ผู้ป่วยนอก ${t.visits} ครั้ง · รหัสวินิจฉัย ${t.diags} รายการ (ว่าง ${t.blank}) · ตัวแรกของรหัสที่พบ ${t.letters || '-'}`);
+        out.push(missingDiag(t));
+      }
+      // เดือนนี้ยังไม่จบ และผู้ป่วยในของเดือนก่อนมักยังลงรหัสไม่ครบ จึงยังไม่เทียบ
+      const age = monthsBack(month, current).length - 1;
+      for (const [kind, label, use] of [['volume_opd', 'ผู้ป่วยนอก', dated && age >= 1], ['volume_ipd', 'ผู้ป่วยใน', age >= 2]]) {
+        if (!use || !sql[kind]) continue;
+        const before = [];
+        for (const m of monthsBack('2000-01', month).slice(1, 25)) before.push(await volume(kind, m));
+        out.push(lowVolume(label, await volume(kind, month), before));
+      }
+      return out.filter(Boolean).join(' และ ') || null;
+    };
     const readMonth = async (month) => {
       const detail = month >= countFrom.slice(0, 7);
       const diags = [];
@@ -311,15 +356,13 @@ async function main() {
         }
         return out;
       };
-      diags.push(...(await daily(await opdQuery(month))));
+      const name = await opdQuery(month);
+      diags.push(...(await daily(name)));
       diags.push(...(await query('ipd', { from: `${month}-01`, to: lastDay(month) })));
-      if (!diags.length && sql.probe_opd && sql.probe_ipd) {
-        const opd = sumProbe(await daily('probe_opd'));
-        const ipd = sumProbe(await query('probe_ipd', { from: `${month}-01`, to: lastDay(month) }));
-        if (dryRun) for (const [n, t] of [['ผู้ป่วยนอก', opd], ['ผู้ป่วยใน', ipd]]) console.log(`ไม่พบรหัสมะเร็ง ตรวจเพิ่ม: ${n} ${t.visits} ครั้ง · รหัสวินิจฉัย ${t.diags} รายการ (ว่าง ${t.blank}) · ตัวแรกของรหัสที่พบ ${t.letters || '-'}`);
-        const why = [missingDiag('ผู้ป่วยนอก', opd), missingDiag('ผู้ป่วยใน', ipd)].filter(Boolean).join(' และ ');
-        // ไม่ส่งเดือนว่างที่เกิดจากฐานข้อมูลไม่ครบ มิฉะนั้นจะถูกนับว่าส่งแล้ว
-        if (why) throw new Error(`${month}: ${why} ฐานข้อมูลนี้อาจไม่ครบหรือเก็บรหัสไว้ที่อื่น`);
+      if (detail) {
+        const why = await incomplete(month, name === 'opd_fast', !diags.length);
+        if (why && dryRun) console.warn(`!! เดือน ${month} ข้อมูลไม่ครบ จะไม่ถูกส่ง: ${why}`);
+        else if (why && !force) throw Object.assign(new Error(`ข้อมูลในฐานนี้ไม่ครบ จึงยังไม่ส่ง: ${why}`), { incomplete: true });
       }
       let refers = [];
       if (detail && diags.length) {
@@ -332,7 +375,6 @@ async function main() {
       const patients = await inChunks('patients', 'hns', diags.map((d) => String(d.hn)));
       return buildRows({ diags, refers, patients, hospcode, key, detail });
     };
-    const current = thaiMonth(Date.now());
     if (dryRun) {
       const month = only || current;
       const t0 = Date.now();
@@ -369,4 +411,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { monthsBack, lastDay, validCid, ageAt, sampleDays, sumProbe, missingDiag, keyCheck, buildRows, plan, openState, run };
+module.exports = { monthsBack, lastDay, validCid, ageAt, sampleDays, sumProbe, missingDiag, lowVolume, keyCheck, buildRows, plan, openState, run };
