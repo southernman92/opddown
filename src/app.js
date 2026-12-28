@@ -6,6 +6,7 @@ const auth = require('./auth');
 const { makeStore } = require('./service');
 const { makeDashboard } = require('./dashboard');
 const { makeFiscal, HOSP_TYPES } = require('./fiscal');
+const { makeEr } = require('./er');
 const ref = require('./reference');
 const { gitVersion } = require('./version');
 
@@ -19,6 +20,7 @@ function createApp(opts = {}) {
   const fiscal = makeFiscal(db, { today: opts.today });
   const store = makeStore(db, { onDayChanged: fiscal.refreshDay });
   const dash = makeDashboard(db);
+  const er = makeEr(db, { today: opts.today });
 
   const app = express();
   app.set('trust proxy', process.env.TRUST_PROXY || 'loopback');
@@ -164,6 +166,7 @@ function createApp(opts = {}) {
 
   api.get('/dashboard/summary', dashGuard, (req, res) => res.json({ status: 200, result: dash.summary(req.query) }));
   api.get('/dashboard/fiscal', dashGuard, (req, res) => res.json({ status: 200, result: fiscal.overview(req.query) }));
+  api.get('/dashboard/er', dashGuard, (req, res) => res.json({ status: 200, result: er.overview(req.query) }));
   api.get('/dashboard/visit/:visitId', dashGuard, (req, res) => {
     const v = dash.visitDetail(req.params.visitId);
     if (!v) return fail(res, 404, 'ไม่พบ visit');

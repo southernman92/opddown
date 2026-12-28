@@ -149,6 +149,13 @@ node sender/send.js --fy 2569                            # ทั้งปีง
 node sender/send.js --from 2026-10-01 --to 2026-11-30    # ตามช่วงวันที่
 ```
 
+## ห้องฉุกเฉิน (`/er.html`)
+
+- ตามแนวทาง 22 ธ.ค. 2569: เข้าประตู ER → แพทย์ตรวจ 20 + ตรวจ → ตรวจเสร็จ 70 + ตรวจเสร็จ → ออกจาก ER 30 = 120 นาที
+- เฉพาะ `clinic_type = E` ตลอด 24 ชั่วโมง แยกตาม Triage, ชั่วโมงที่มาถึง และ รพ. ไม่กระทบตัวชี้วัด OPD
+- เข้าประตู ER = `time_arrival` (ตัวส่ง HOSxP ใช้ `er_regist.enter_er_time`) ถ้าไม่มีใช้ `time_regis` · ออกจาก ER = `time_finished`
+- วิธีคำนวณอยู่ที่ `computeErSteps` ใน `src/calc.js` · API: `GET /api/dashboard/er?date_from=&date_to=&hospcode=&triage=1,2&investigation=yes|no` (ไม่เกิน 366 วัน)
+
 ## API
 
 ดูคู่มือฉบับเต็มที่หน้า `/api-docs.html` ของระบบ

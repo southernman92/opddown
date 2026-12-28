@@ -87,7 +87,7 @@ function buildPayload(hospcode, visits, stamps, diags, dataSource = 'HOSxP XE') 
       clinic_code: s(v.clinic_code) || 'NA',
       clinic_type: s(v.clinic_type) || 'G',
       time_appointment: toTime(v.time_appointment),
-      time_arrival: toTime(v.time_arrival),
+      time_arrival: toTime(v.time_arrival) || (v.clinic_type === 'E' ? toTime(v.er_enter_time) : null), // ER: เวลาเข้าห้องฉุกเฉิน
       time_regis: regis,
       time_finished: formatTime(finished),
       result_code: s(v.result_code),

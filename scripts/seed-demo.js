@@ -49,6 +49,36 @@ const randn = (mean, sd) => {
 };
 const mins = (m) => Math.max(1, Math.round(m)) * 60000;
 
+/** ผู้ป่วย ER ตลอด 24 ชั่วโมง (บางรายไม่ระบุ triage หรือไม่มีเวลาบางขั้นตอน เหมือนข้อมูลจริง) */
+function erVisits(hospcode, date, n, load) {
+  return Array.from({ length: n }, (_, i) => {
+    const vn = `${date.replace(/-/g, '').slice(2)}E${String(i + 1).padStart(3, '0')}`;
+    const triage = pick(['1', '2', '3', '3', '4', '4', '5', 'N', 'N']);
+    const arrive = parseTime(`${date} 00:00:00`) + Math.floor((rand() < 0.3 ? rand() * 24 : Math.min(23.9, Math.max(0, randn(13, 5)))) * 60) * 60000;
+    const stamps = [];
+    const stage = (code, s, len, extra = {}) => {
+      stamps.push({ stage_code: code, time_start: formatTime(s), time_end: formatTime(s + mins(len)), ...extra });
+      return s + mins(len);
+    };
+    let t = arrive + mins(randn(4, 2));
+    if (rand() < 0.6) t = stage('SCR', t, randn(4, 1));
+    t += mins((triage === 'N' ? 15 : Number(triage) * 6) * load * (0.5 + rand()));
+    if (rand() < 0.85) {
+      const s = t;
+      let e = s + mins(randn(12, 5));
+      if (rand() < 0.45) e = stage('LAB', s + 5 * 60000, randn(45, 12) * load) + mins(5);
+      if (rand() < 0.25) e = Math.max(e, stage('XRAY', s + 5 * 60000, randn(25, 8)) + mins(5));
+      t = stage('PE', s, (e - s) / 60000, { reference_type: 'DR', reference_code: `ว.${hospcode.slice(-2)}E${Math.floor(rand() * 3)}` });
+      if (rand() < 0.7) t = stage('DRUG', t + mins(5), randn(20, 8) * load, { reference_type: 'AREA', reference_code: 'RX-ER' });
+    }
+    return {
+      hospcode, vn, visit_date: date, triage_level: triage, service_type: '1', clinic_code: '010', clinic_type: 'E',
+      time_arrival: formatTime(arrive), time_regis: formatTime(arrive + 2 * 60000), time_finished: formatTime(Math.max(t, arrive + 2 * 60000)),
+      result_code: rand() < 0.15 ? '2' : '1', data_source: 'DEMO', opd_visit_timestamp: stamps, diagnosis_opd: [],
+    };
+  });
+}
+
 function main() {
   const days = Number(process.argv[2] || 14);
   const db = openDb();
@@ -113,6 +143,7 @@ function main() {
           diagnosis_opd: [{ diagtype: 1, diagcode_type: 'WHO', diagcode: pick(['I10', 'E119', 'J00', 'K297', 'M545', 'K021']) }],
         });
       }
+      data.push(...erVisits(hospcode, date, hospcode === '99901' ? 70 : 20, load));
       const rows = store.saveServiceTime(data, hospcode, '127.0.0.1');
       total += rows.filter((r) => r.status === 200).length;
     }
