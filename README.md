@@ -162,6 +162,7 @@ node sender/send.js --from 2026-10-01 --to 2026-11-30    # ตามช่วง
 - เกณฑ์ทั้งหมดอยู่ที่ `CATALOG` และ `findIssues` ใน `src/quality.js` ไม่รวมวันนี้ เลือกได้ครั้งละไม่เกิน 92 วัน
 - Lab, X-ray, Consult, รับยา, ชำระเงิน ที่ไม่มีเลยไม่นับว่าขาด แจ้งเฉพาะเมื่อมีรายการแต่เวลาไม่ครบ
 - ยอดรวม `GET /api/dashboard/quality` เปิดเท่ากับ Dashboard · รายการที่มี VN `GET /api/quality/visits` ต้องเข้าสู่ระบบเสมอ: รพ. ใช้ API Key ของตนเองและเห็นเฉพาะ รพ. ตนเอง ผู้ดูแลเห็นทุกแห่ง
+- หน้า Dashboard: ตาราง "Visit ที่ใช้เวลานานที่สุด" และ `GET /api/dashboard/visit/:id` ใช้สิทธิ์เดียวกัน ไม่ขึ้นกับ `DASHBOARD_REQUIRE_LOGIN`
 - ตัวส่งแนบ `data_quality` เช่น `{"SCR":"no_end"}` เฉพาะเมื่อ login ตอบ `features: ["data_quality"]` จึงไม่ส่งไประบบส่วนกลาง
 - ตัวส่งส่ง 30 วันล่าสุดซ้ำคืนละครั้ง (20:00-06:00) เพื่อรับรายการที่แก้ไข ปิดด้วย `AUTO_REFRESH=0`
 - `sender/local.sql` เดิมใช้ได้ต่อ แต่ยังแยกสาเหตุไม่ได้ ถ้าต้องการ ให้เอาเงื่อนไขที่กรองเวลาว่างออกจาก `stamps` แล้วเพิ่ม query `stamps_incomplete`

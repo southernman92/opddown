@@ -194,9 +194,11 @@
         { label: 'รอระหว่างขั้นตอน', num: true, render: (v) => fmt(v.wait, 0) },
         { label: 'ขั้นตอนที่นานที่สุด', render: (v) => (v.bottleneck ? `${v.bottleneck.stage_code} (${fmt(v.bottleneck.minutes, 0)} นาที)` : '-') },
       ],
-      r.longest,
+      r.longest || [],
       (v) => openVisit(v.visit_id),
     );
+    document.getElementById('tbLongest').hidden = !r.longest;
+    document.getElementById('longestLogin').hidden = Boolean(r.longest);
   }
 
   async function openVisit(visitId) {

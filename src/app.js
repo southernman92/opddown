@@ -38,6 +38,13 @@ function createApp(opts = {}) {
   const revoke = db.prepare('INSERT OR IGNORE INTO revoked_token (jti, expires_at) VALUES (?, ?)');
   const purgeRevoked = db.prepare('DELETE FROM revoked_token WHERE expires_at < ?');
 
+  // ผู้ดูข้อมูลราย visit จาก token (ถ้ามี) ไม่ปฏิเสธคำขอที่ไม่มี token เพราะยอดรวมยังเปิดดูได้
+  function visitViewer(req) {
+    const body = auth.verifyToken(auth.bearer(req), jwtSecret);
+    if (!body || isRevoked.get(body.jti)) return null;
+    return { hospcode: body.role === 'admin' ? null : body.hospcode };
+  }
+
   function requireToken(role) {
     return (req, res, next) => {
       const tok = auth.bearer(req);
@@ -166,7 +173,7 @@ function createApp(opts = {}) {
     res.json({ status: 200, hospcode: h.hospcode, ...cred, message: 'เก็บ secret_key ไว้อย่างปลอดภัย ระบบจะไม่แสดงซ้ำ' });
   });
 
-  api.get('/dashboard/summary', dashGuard, (req, res) => res.json({ status: 200, result: dash.summary(req.query) }));
+  api.get('/dashboard/summary', dashGuard, (req, res) => res.json({ status: 200, result: dash.summary(req.query, visitViewer(req)) }));
   api.get('/dashboard/fiscal', dashGuard, (req, res) => res.json({ status: 200, result: fiscal.overview(req.query) }));
   api.get('/dashboard/er', dashGuard, (req, res) => res.json({ status: 200, result: er.overview(req.query) }));
   // คุณภาพข้อมูล: ยอดรวมเปิดเท่ากับ Dashboard ส่วนรายการราย visit ต้องเข้าสู่ระบบเสมอ และ รพ. เห็นเฉพาะของตนเอง
@@ -177,9 +184,11 @@ function createApp(opts = {}) {
     res.set('Cache-Control', 'no-store');
     res.json({ status: 200, result: quality.visits(ownHospital(req)) });
   });
-  api.get('/dashboard/visit/:visitId', dashGuard, (req, res) => {
+  // มี VN และรหัสวินิจฉัย: ต้องเข้าสู่ระบบเสมอ ไม่ขึ้นกับ DASHBOARD_REQUIRE_LOGIN
+  api.get('/dashboard/visit/:visitId', viewer, (req, res) => {
+    res.set('Cache-Control', 'no-store');
     const v = dash.visitDetail(req.params.visitId);
-    if (!v) return fail(res, 404, 'ไม่พบ visit');
+    if (!v || (req.auth.role !== 'admin' && v.hospcode !== req.auth.hospcode)) return fail(res, 404, 'ไม่พบ visit');
     res.json({ status: 200, result: v });
   });
   api.get('/dashboard/hospitals', dashGuard, (req, res) => {

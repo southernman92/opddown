@@ -77,7 +77,8 @@ function buildFilter(q) {
 }
 
 function makeDashboard(db) {
-  function summary(q = {}) {
+  /** @param viewer ผู้ที่ดูข้อมูลราย visit ได้: null = ไม่ได้เข้าสู่ระบบ, { hospcode: null } = ผู้ดูแล, { hospcode } = รพ. เห็นเฉพาะของตนเอง */
+  function summary(q = {}, viewer = null) {
     const target = Number(q.target) > 0 ? Number(q.target) : 120;
     const f = buildFilter(q);
     const visits = db
@@ -167,8 +168,8 @@ function makeDashboard(db) {
       .sort((a, b) => (b.avg ?? -1) - (a.avg ?? -1))
       .slice(0, 30);
 
-    const longest = visits
-      .filter((v) => v.counted && v.minute_usage !== null)
+    const longest = viewer && visits
+      .filter((v) => (!viewer.hospcode || v.hospcode === viewer.hospcode) && v.counted && v.minute_usage !== null)
       .sort((a, b) => b.minute_usage - a.minute_usage)
       .slice(0, 20)
       .map((v) => ({

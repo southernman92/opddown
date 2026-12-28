@@ -1,7 +1,6 @@
 'use strict';
-/* global el, fmt, thDate, apiFetch, pctPill, renderTable, getToken */
+/* global el, fmt, thDate, pctPill, renderTable, getToken, hospSession, HOSP_KEY */
 (function () {
-  const HOSP_KEY = 'opd_hosp_token'; // แยกจาก token ผู้ดูแล เก็บเฉพาะแท็บนี้ ไม่เก็บ Key
   const PAGE = 50;
   const $ = (id) => document.getElementById(id);
   const form = $('filters');
@@ -10,13 +9,6 @@
   let offset = 0;
   let total = 0;
 
-  const hospSession = () => {
-    try {
-      return JSON.parse(sessionStorage.getItem(HOSP_KEY));
-    } catch {
-      return null;
-    }
-  };
   const token = () => (hospSession() ? hospSession().token : getToken());
   // apiFetch ใส่ token ผู้ดูแลทับเสมอ หน้านี้ต้องเลือก token ของ รพ. ก่อน
   async function get(url) {

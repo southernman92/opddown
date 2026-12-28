@@ -189,7 +189,9 @@ test('dashboard คิดเวลาเฉพาะ visit ที่ข้อม
   });
   assert.ok(r.body.result.rows.every((x) => x.status === 200));
   const get = async (q = '') => (await call(`/api/dashboard/summary?date_from=${d}&date_to=${d}${q}`)).body.result;
-  const s = await get();
+  const hosp = await getToken();
+  const s = (await call(`/api/dashboard/summary?date_from=${d}&date_to=${d}`, { headers: { Authorization: `Bearer ${hosp}` } })).body.result;
+  assert.strictEqual((await get()).longest, null); // ไม่ได้เข้าสู่ระบบ: ไม่มีรายการ visit
   assert.deepStrictEqual([s.overall.visits, s.overall.measured, s.overall.pct_complete, s.overall.avg, s.overall.pct_within], [3, 1, 33.3, 150, 0]);
   assert.deepStrictEqual(s.longest.map((x) => x.vn), ['C1']);
   const all = await get('&complete_only=0');

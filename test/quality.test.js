@@ -108,7 +108,15 @@ test('หน้าคุณภาพข้อมูล: ปัญหาราย
     assert.deepStrictEqual((await json('/api/quality/visits?issue=PE_none', adm)).result.rows.map((v) => v.vn), ['none']);
     const p = (await json('/api/quality/visits?limit=2&offset=2', adm)).result;
     assert.deepStrictEqual([p.total, p.rows.length], [7, 2]);
-    assert.ok(!('data_quality' in (await json('/api/dashboard/visit/10001-noend')).result));
+    // Dashboard เดิม: ราย visit ต้องเข้าสู่ระบบ และ รพ. เห็นเฉพาะของตนเอง
+    assert.strictEqual((await call('/api/dashboard/visit/10001-noend')).status, 401);
+    assert.strictEqual((await call('/api/dashboard/visit/10001-noend', own)).status, 404);
+    assert.strictEqual((await call('/api/dashboard/visit/10002-old', own)).status, 200);
+    assert.ok(!('data_quality' in (await json('/api/dashboard/visit/10001-noend', adm)).result));
+    const sum = async (h) => (await json(`/api/dashboard/summary?date_from=${D}&complete_only=0`, h)).result.longest;
+    assert.strictEqual(await sum({}), null);
+    assert.deepStrictEqual((await sum(own)).map((v) => v.vn), ['old']);
+    assert.ok((await sum(adm)).length > 1);
 
     // visit เดิมที่ส่งครั้งล่าสุดไม่ผ่าน นับครั้งเดียว
     store.saveServiceTime([{ ...build(true)[0], result_code: 'X' }], '10001', null);

@@ -1,6 +1,7 @@
 'use strict';
 /* eslint-disable no-unused-vars */
 const TOKEN_KEY = 'opd_admin_token';
+const HOSP_KEY = 'opd_hosp_token'; // รพ. เข้าสู่ระบบที่หน้าคุณภาพข้อมูล เก็บเฉพาะแท็บนี้ ไม่เก็บ Key
 
 function el(tag, attrs = {}, ...children) {
   const e = document.createElement(tag);
@@ -39,9 +40,17 @@ function getToken() {
   return sessionStorage.getItem(TOKEN_KEY);
 }
 
+function hospSession() {
+  try {
+    return JSON.parse(sessionStorage.getItem(HOSP_KEY));
+  } catch {
+    return null;
+  }
+}
+
 async function apiFetch(url, opts = {}) {
   const headers = { ...(opts.headers || {}) };
-  const tok = getToken();
+  const tok = getToken() || (hospSession() || {}).token;
   if (tok) headers.Authorization = `Bearer ${tok}`;
   if (opts.body && typeof opts.body !== 'string') {
     headers['Content-Type'] = 'application/json';
