@@ -28,6 +28,7 @@ SELECT o.vn,
             ELSE 'G' END AS clinic_type,
        CASE WHEN oa.hn IS NOT NULL THEN '2' ELSE '1' END AS service_type,
        CASE WHEN er.er_emergency_level_id BETWEEN 1 AND 5 THEN CAST(er.er_emergency_level_id AS CHAR)
+            WHEN er.vn IS NOT NULL THEN 'N' -- ER ที่ไม่บันทึกระดับ = ไม่สามารถระบุได้
             ELSE '5' END AS triage_level,
        CASE WHEN oa.hn IS NOT NULL THEN CONCAT(oa.nextdate, ' ', COALESCE(oa.nexttime, '08:00:00')) END AS time_appointment,
        CASE WHEN o.an IS NOT NULL AND o.an <> '' THEN '2'

@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ห้องฉุกเฉิน (ER) 120 นาที | จังหวัดตรัง</title>
+  <link rel="icon" type="image/png" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="banner" href="/" style="background-image:url('/img/banner-blur.webp')">
+      <img src="/img/banner.webp" srcset="/img/banner-1086.webp 1086w, /img/banner.webp 2172w" sizes="(max-width: 1100px) 100vw, 1100px"
+        width="2172" height="724" alt="ระบบติดตามระยะเวลารอคอยผู้ป่วยนอก (OPD Service Time) โรงพยาบาลสังกัดกระทรวงสาธารณสุข จังหวัดตรัง เป้าหมาย OPD ไม่เกิน 120 นาที" fetchpriority="high">
+    </a>
+    <div class="navbar">
+      <div class="titles">
+        <h1>ภาพรวมห้องฉุกเฉิน (ER)</h1>
+        <div class="sub">จังหวัดตรัง · เฉพาะห้องตรวจประเภท ER ตลอด 24 ชั่วโมง · แยกจากตัวชี้วัด OPD</div>
+      </div>
+      <nav>
+      <a href="/">Dashboard</a>
+      <a href="/fiscal.html">ภาพรวมปีงบ</a>
+      <a href="/er.html" class="active">ห้องฉุกเฉิน</a>
+      <a href="/admin.html">จัดการโรงพยาบาล</a>
+      <a href="/api-docs.html">คู่มือ API</a>
+    </nav>
+    </div>
+  </header>
+
+  <main>
+    <form class="filters" id="filters">
+      <label>ตั้งแต่วันที่ <input type="date" name="date_from" required></label>
+      <label>ถึงวันที่ <input type="date" name="date_to" required></label>
+      <label>โรงพยาบาล
+        <select name="hospcode"><option value="">ทั้งจังหวัด</option></select>
+      </label>
+      <label>Lab / X-ray
+        <select name="investigation">
+          <option value="">ทั้งหมด</option>
+          <option value="yes">มี Lab / X-ray</option>
+          <option value="no">ไม่มี Lab / X-ray</option>
+        </select>
+      </label>
+      <button type="submit">แสดงผล</button>
+      <button type="button" class="ghost" id="btn30">30 วันล่าสุด</button>
+      <button type="button" class="ghost" id="btnFy">ปีงบนี้</button>
+      <div class="triage" role="group" aria-label="ระดับความเร่งด่วน (Triage)">
+        <span class="muted">Triage</span>
+        <label class="check"><input type="checkbox" name="triage" value="1"> &nbsp;1 วิกฤต</label>
+        <label class="check"><input type="checkbox" name="triage" value="2"> &nbsp;2 ฉุกเฉินมาก</label>
+        <label class="check"><input type="checkbox" name="triage" value="3"> &nbsp;3 ฉุกเฉิน</label>
+        <label class="check"><input type="checkbox" name="triage" value="4"> &nbsp;4 ไม่รุนแรง</label>
+        <label class="check"><input type="checkbox" name="triage" value="5"> &nbsp;5 ทั่วไป</label>
+        <label class="check"><input type="checkbox" name="triage" value="N"> &nbsp;ไม่ระบุ</label>
+        <span class="muted">ไม่เลือก = ทุกระดับ</span>
+      </div>
+    </form>
+
+    <div id="loginNotice" class="notice" hidden>Dashboard นี้ต้องเข้าสู่ระบบ — กรุณาเข้าสู่ระบบที่หน้า <a href="/admin.html">จัดการโรงพยาบาล</a></div>
+    <div id="notes"></div>
+
+    <section class="card axis">
+      <h2>แกนหลัก 20 + 70 + 30 = 120 นาที</h2>
+      <p class="desc">เฉลี่ยจากผู้ป่วยที่มีเวลาของช่วงนั้น แต่ละช่วงมีฐานไม่เท่ากัน ค่าเฉลี่ยจึงบวกกันไม่เท่ากับเวลารวม</p>
+      <div id="axis"></div>
+    </section>
+
+    <section class="kpis" id="kpis"></section>
+
+    <section class="grid">
+      <div class="card span-6">
+        <h2>เวลาเข้าประตู ER ถึงแพทย์ตรวจ ตามระดับ Triage</h2>
+        <p class="desc">นาทีเฉลี่ย · เป้าหมาย 20 นาที</p>
+        <div class="chart-box"><canvas id="chTriage"></canvas></div>
+      </div>
+      <div class="card span-6">
+        <h2>แยกตามระดับ Triage</h2>
+        <div class="table-wrap"><table id="tbTriage"></table></div>
+      </div>
+      <div class="card span-6">
+        <h2>จำนวนผู้ป่วย ER ตามชั่วโมงที่มาถึง</h2>
+        <p class="desc">รวมทุกวันในช่วงที่เลือก</p>
+        <div class="chart-box"><canvas id="chHour"></canvas></div>
+      </div>
+      <div class="card span-6">
+        <h2>เวลาเข้าประตู ER ถึงแพทย์ตรวจ ตามชั่วโมงที่มาถึง</h2>
+        <p class="desc">นาทีเฉลี่ย · เส้นประ = เป้าหมาย 20 นาที</p>
+        <div class="chart-box"><canvas id="chHourDoor"></canvas></div>
+      </div>
+      <div class="card span-12">
+        <h2>ห้องฉุกเฉินรายโรงพยาบาล</h2>
+        <p class="desc">นาทีเฉลี่ย · "-" = รพ. ไม่ได้ส่งเวลาขั้นตอนนั้น · คลิกแถวเพื่อดูเฉพาะโรงพยาบาลนั้น</p>
+        <div class="table-wrap"><table id="tbHosp"></table></div>
+      </div>
+    </section>
+
+    <details class="card method">
+      <summary>วิธีคำนวณ</summary>
+      <ul>
+        <li>เกณฑ์ 20 + 70 + 30 = 120 นาที ตามแนวทางกองบริหารการสาธารณสุข 22 ธ.ค. 2569 วิธีหาเวลาแต่ละช่วงจากข้อมูลที่ รพ. ส่งเป็นของระบบจังหวัด ตัวเลขจึงอาจไม่เท่าส่วนกลาง</li>
+        <li>เข้าประตู ER: เวลาเข้าห้องฉุกเฉินที่ รพ. บันทึก ถ้าไม่มีหรือไม่สมเหตุสมผล ใช้เวลาลงทะเบียน</li>
+        <li>ตรวจ → ตรวจเสร็จ: เริ่มพบแพทย์ครั้งแรก ถึงจบการพบแพทย์ครั้งสุดท้าย รวมเวลารอ Lab / X-ray ที่อยู่ระหว่างนั้น</li>
+        <li>ตรวจเสร็จ → ออกจาก ER: ถึงเวลาสิ้นสุดขั้นตอนสุดท้ายที่ รพ. ส่งมา เช่น รับยา เพราะยังไม่มีเวลาออกจาก ER จริง ถ้าไม่มีขั้นตอนหลังตรวจเสร็จ จะไม่คิดช่วงนี้</li>
+        <li>รอ Admit (สั่ง Admit ถึงเข้าหอผู้ป่วย) ยังไม่มีข้อมูล เช่นเดียวกับ Dashboard ส่วนกลาง</li>
+        <li>ค่าที่เกิน 24 ชั่วโมงไม่นำมาเฉลี่ย · ไม่ใช้เกณฑ์ข้อมูลครบถ้วนของ OPD · ผู้ป่วยที่ รพ. ไม่บันทึก Triage ในข้อมูลจากตัวส่งรุ่นเก่า จะอยู่ในระดับ 5</li>
+      </ul>
+    </details>
+  </main>
+
+  <footer>ข้อมูลส่งจากระบบ HIS ของโรงพยาบาลผ่าน API มาตรฐาน MOPH HIS Connect (Service Time) · อ้างอิงแนวทางกองบริหารการสาธารณสุข 22 ธ.ค. 2569 (MOPH HIS Connect v3.11.5) · โครงสร้างข้อมูลและ API ตามเอกสารการพัฒนาลดรอคอย 15 ธ.ค. 2569</footer>
+
+  <script src="/vendor/chart.umd.min.js"></script>
+  <script src="/common.js"></script>
+  <script src="/er.js"></script>
+</body>
+</html>

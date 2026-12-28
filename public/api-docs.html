@@ -21,6 +21,7 @@
       <nav>
       <a href="/">Dashboard</a>
       <a href="/fiscal.html">ภาพรวมปีงบ</a>
+      <a href="/er.html">ห้องฉุกเฉิน</a>
       <a href="/admin.html">จัดการโรงพยาบาล</a>
       <a href="/api-docs.html" class="active">คู่มือ API</a>
     </nav>
@@ -104,6 +105,7 @@
       <h2>หลักการคำนวณระยะเวลา</h2>
       <ul>
         <li><b>minute_usage</b> = time_finished − เวลาเริ่ม · เวลาเริ่ม = time_regis ยกเว้นผู้ป่วยนัด (service_type 2) ที่มาก่อนเวลานัด จะเริ่มนับที่ time_appointment</li>
+        <li><b>ER</b> (clinic_type E): หน้า "ห้องฉุกเฉิน" เริ่มนับที่ time_arrival (เวลาเข้าห้องฉุกเฉิน) ถ้าไม่ส่งจะใช้ time_regis · triage_level ที่ไม่ได้บันทึกให้ส่ง N</li>
         <li><b>minute_usage_detail</b> = เวลารวมแยก stage, เวลารับบริการจริง (union ของช่วงเวลาทุก stage) และเวลารอคอยระหว่างขั้นตอน</li>
         <li><b>consult</b> = จำนวน stage CONS · <b>investigation</b> = จำนวน stage LAB, XRAY, PATHO, CYTO</li>
         <li>ตัวชี้วัด OPD 120 นาทีใน Dashboard ไม่นับ ER (clinic_type E) และ Telemedicine (service_type 5) โดยค่าเริ่มต้น</li>

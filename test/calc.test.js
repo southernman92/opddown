@@ -48,6 +48,12 @@ test('buildPayload ประกอบ visit + stamps + diagnosis และหา
   assert.strictEqual(data[0].diagnosis_opd[0].diagcode_type, 'WHO');
 });
 
+test('ER ส่งเวลาเข้าห้องฉุกเฉินเป็น time_arrival และไม่ส่งค่าที่อ่านไม่ได้', () => {
+  const v = (vn, clinic_type, er_enter_time) => ({ vn, visit_date: '2026-12-19', time_regis: '2026-12-19 08:00:00', clinic_code: '010', clinic_type, er_enter_time });
+  const data = buildPayload('10736', [v('1', 'E', '2026-12-19 07:50:00'), v('2', 'G', '2026-12-19 07:50:00'), v('3', 'E', '0000-00-00 00:00:00'), v('4', 'E', null)], [], []);
+  assert.deepStrictEqual(data.map((d) => d.time_arrival), ['2026-12-19 07:50:00', null, null, null]);
+});
+
 test('chunkBySize แบ่งชุดตามจำนวนแถว', () => {
   const chunks = chunkBySize(Array.from({ length: 25 }, (_, i) => ({ i })), 1e9, 10);
   assert.deepStrictEqual(chunks.map((c) => c.length), [10, 10, 5]);

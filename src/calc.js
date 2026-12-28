@@ -184,4 +184,45 @@ function isComplete(visit, stages, total) {
   return isKpiVisit(visit) ? 'SCR' in stages && 'PE' in stages : Object.keys(stages).length > 0;
 }
 
-module.exports = { isComplete, parseTime, formatTime, normalizeTime, normalizeDate, computeUsage, computeSteps, isKpiVisit, unionMinutes };
+/**
+ * เวลาของผู้ป่วย ER (นาที) — null = ไม่มีข้อมูลพอจะคำนวณ หรือเกิน 24 ชม.
+ *  door  = เข้าประตู ER -> เริ่มตรวจครั้งแรก     exam = เริ่มตรวจครั้งแรก -> ตรวจเสร็จครั้งสุดท้าย (รวมรอ Lab/X-ray)
+ *  leave = ตรวจเสร็จ -> ขั้นตอนสุดท้าย (คิดเมื่อมีขั้นตอนหลังตรวจเสร็จจริง ไม่ใช่ 0 นาที)   total = เข้าประตู ER -> ขั้นตอนสุดท้าย
+ * เวลาเข้าประตู = time_arrival ถ้าสมเหตุสมผล (ไม่เกิน 24 ชม. ก่อนลงทะเบียน และไม่หลังเริ่มตรวจ/สิ้นสุด) ไม่เช่นนั้นใช้ time_regis
+ */
+function computeErSteps(visit, stamps = []) {
+  const by = {};
+  for (const s of stamps) {
+    const a = parseTime(s.time_start);
+    const b = parseTime(s.time_end);
+    if (a === null || b === null || b < a) continue;
+    (by[s.stage_code] = by[s.stage_code] || []).push([a, b]);
+  }
+  const ok = (ms) => (ms === null || ms < 0 || ms / 60000 > MAX_STEP_MIN ? null : ms / 60000);
+  const first = (list) => (list ? Math.min(...list.map((x) => x[0])) : null);
+  const last = (list) => (list ? Math.max(...list.map((x) => x[1])) : null);
+  const span = (list) => (list ? ok(unionMinutes(list, -Infinity, Infinity) * 60000) : null);
+  const regis = parseTime(visit.time_regis);
+  const arrival = parseTime(visit.time_arrival);
+  const finished = parseTime(visit.time_finished);
+  const peStart = first(by.PE);
+  const peEnd = last(by.PE);
+  const useArrival = arrival !== null && regis - arrival <= MAX_STEP_MIN * 60000 && arrival <= (peStart ?? finished);
+  const start = useArrival ? arrival : regis;
+  const hasStage = Object.keys(by).length > 0;
+  const scrEnd = by.SCR ? Math.min(...by.SCR.map((x) => x[1])) : null;
+  return {
+    start,
+    basis: useArrival ? 'arrival' : 'regis',
+    door: ok(peStart === null ? null : peStart - start),
+    exam: ok(peStart === null ? null : peEnd - peStart),
+    leave: ok(peEnd !== null && finished > peEnd ? finished - peEnd : null),
+    total: ok(hasStage ? finished - start : null),
+    wait_scr: ok(by.SCR ? first(by.SCR) - start : null),
+    wait_exam: ok(scrEnd !== null && peStart !== null ? peStart - scrEnd : null),
+    lab: span(by.LAB),
+    xray: span(by.XRAY),
+  };
+}
+
+module.exports = { computeErSteps, isComplete, parseTime, formatTime, normalizeTime, normalizeDate, computeUsage, computeSteps, isKpiVisit, unionMinutes };
