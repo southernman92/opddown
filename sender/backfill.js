@@ -147,6 +147,44 @@ async function runBackfill(state, sendDay, { force = false, now = Date.now, paus
   return failed === 0;
 }
 
+const REFRESH_DAYS = 30;
+
+/**
+ * ส่ง 30 วันล่าสุดซ้ำคืนละครั้ง เพื่อให้รายการที่ รพ. แก้ไขใน HIS ภายหลัง (เวลาที่ขาด, รหัสวินิจฉัยที่ลงช้า) เข้าระบบเอง
+ * ทำเฉพาะช่วง 20:00-06:00 หลังส่งย้อนหลังครั้งแรกครบแล้ว หยุดเมื่อพ้นช่วงเวลา และเริ่มรอบใหม่ในคืนถัดไป
+ */
+async function runRefresh(sendDay, { now = Date.now, dir = STATE_DIR, pause = 1000, log = console.log, describe = (e) => e.message } = {}) {
+  const file = path.join(dir, 'refresh');
+  const age = ageOf(file, now());
+  if (!inWindow(now()) || (age !== null && age < 20 * HOUR)) return true;
+  const lock = acquireLock(dir);
+  if (!lock) return true;
+  let sent = 0;
+  let failed = 0;
+  try {
+    // ไล่จากวันล่าสุดย้อนไป เผื่อหมดช่วงเวลาก่อนครบ
+    for (let i = 1; i <= REFRESH_DAYS && inWindow(now()); i++) {
+      const d = thaiDay(now() - i * 24 * HOUR);
+      if (d < BACKFILL_FROM) break;
+      lock.touch();
+      try {
+        await sendDay(d);
+        sent++;
+      } catch (e) {
+        failed++;
+        log(`${d}: ส่งซ้ำไม่สำเร็จ: ${describe(e)}`);
+        if (e.fatal || failed >= 3) break;
+      }
+      await new Promise((ok) => setTimeout(ok, pause));
+    }
+    if (sent) fs.writeFileSync(file, '');
+    log(`ส่งซ้ำ ${REFRESH_DAYS} วันล่าสุดเพื่อรับรายการที่แก้ไข: สำเร็จ ${sent} วัน ผิดพลาด ${failed} วัน`);
+  } finally {
+    lock.release();
+  }
+  return failed === 0;
+}
+
 /** ไม่ได้ตรวจอัปเดตนานเกินไปหรือยัง (เผื่อ รพ. ที่ไม่ได้ตั้งงาน 02:30 หรือเครื่องปิดตอนนั้น) */
 function updateDue(now, dir = STATE_DIR) {
   const file = path.join(dir, 'update-check');
@@ -159,4 +197,4 @@ function updateDue(now, dir = STATE_DIR) {
   return age === null || age > (inWindow(now) ? 20 * HOUR : PATIENCE);
 }
 
-module.exports = { BACKFILL_FROM, inWindow, acquireLock, openState, pendingDays, allowance, runBackfill, updateDue };
+module.exports = { BACKFILL_FROM, inWindow, acquireLock, openState, pendingDays, allowance, runBackfill, runRefresh, updateDue };

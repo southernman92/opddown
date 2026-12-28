@@ -156,6 +156,16 @@ node sender/send.js --from 2026-10-01 --to 2026-11-30    # ตามช่วง
 - เข้าประตู ER = `time_arrival` (ตัวส่ง HOSxP ใช้ `er_regist.enter_er_time`) ถ้าไม่มีใช้ `time_regis` · ออกจาก ER = `time_finished`
 - วิธีคำนวณอยู่ที่ `computeErSteps` ใน `src/calc.js` · API: `GET /api/dashboard/er?date_from=&date_to=&hospcode=&triage=1,2&investigation=yes|no` (ไม่เกิน 366 วัน)
 
+## คุณภาพข้อมูลราย visit (`/quality.html`)
+
+- บอกว่าแต่ละ visit ขาดหรือผิดส่วนใด (คัดกรอง, พบแพทย์, วินิจฉัย, เวลาผิดปกติ, Triage, ระบบไม่รับ) พร้อมตาราง HOSxP ที่ต้องตรวจ สรุปราย รพ. และห้องตรวจ
+- เกณฑ์ทั้งหมดอยู่ที่ `CATALOG` และ `findIssues` ใน `src/quality.js` ไม่รวมวันนี้ เลือกได้ครั้งละไม่เกิน 92 วัน
+- Lab, X-ray, Consult, รับยา, ชำระเงิน ที่ไม่มีเลยไม่นับว่าขาด แจ้งเฉพาะเมื่อมีรายการแต่เวลาไม่ครบ
+- ยอดรวม `GET /api/dashboard/quality` เปิดเท่ากับ Dashboard · รายการที่มี VN `GET /api/quality/visits` ต้องเข้าสู่ระบบเสมอ: รพ. ใช้ API Key ของตนเองและเห็นเฉพาะ รพ. ตนเอง ผู้ดูแลเห็นทุกแห่ง
+- ตัวส่งแนบ `data_quality` เช่น `{"SCR":"no_end"}` เฉพาะเมื่อ login ตอบ `features: ["data_quality"]` จึงไม่ส่งไประบบส่วนกลาง
+- ตัวส่งส่ง 30 วันล่าสุดซ้ำคืนละครั้ง (20:00-06:00) เพื่อรับรายการที่แก้ไข ปิดด้วย `AUTO_REFRESH=0`
+- `sender/local.sql` เดิมใช้ได้ต่อ แต่ยังแยกสาเหตุไม่ได้ ถ้าต้องการ ให้เอาเงื่อนไขที่กรองเวลาว่างออกจาก `stamps` แล้วเพิ่ม query `stamps_incomplete`
+
 ## API
 
 ดูคู่มือฉบับเต็มที่หน้า `/api-docs.html` ของระบบ

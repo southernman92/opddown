@@ -94,6 +94,17 @@ CREATE TABLE IF NOT EXISTS revoked_token (
   expires_at INTEGER NOT NULL
 );
 
+-- visit ที่ระบบไม่รับครั้งล่าสุด (ลบเองเมื่อส่งซ้ำแล้วผ่าน)
+CREATE TABLE IF NOT EXISTS visit_reject (
+  hospcode    VARCHAR(9)  NOT NULL,
+  vn          VARCHAR(16) NOT NULL,
+  visit_date  DATE        NOT NULL,
+  message     TEXT        NOT NULL,
+  lastupdate  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (hospcode, vn)
+);
+CREATE INDEX IF NOT EXISTS idx_reject_date ON visit_reject (visit_date, hospcode);
+
 CREATE TABLE IF NOT EXISTS submission_log (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   hospcode    VARCHAR(9),
@@ -129,6 +140,9 @@ function migrate(db) {
   // ประเภท รพ.: A = ศูนย์, S = ทั่วไป, F = ชุมชน (NULL = ยังไม่ระบุ)
   if (!cols.has('hosp_type')) db.exec('ALTER TABLE hospital ADD COLUMN hosp_type CHAR(1)');
   if (!cols.has('sender_seen_at')) db.exec('ALTER TABLE hospital ADD COLUMN sender_seen_at TIMESTAMP');
+  // ผลตรวจจากตัวส่ง: NULL = ตัวส่งรุ่นเดิมไม่ได้รายงาน, JSON เช่น {"SCR":"no_end"}
+  const visitCols = db.prepare('PRAGMA table_info(opd_visit)').all().map((c) => c.name);
+  if (!visitCols.includes('data_quality')) db.exec('ALTER TABLE opd_visit ADD COLUMN data_quality TEXT');
 }
 
 function openDb(file) {

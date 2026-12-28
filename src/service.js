@@ -19,6 +19,14 @@ const str = (v, max) => {
   return max ? s.slice(0, max) : s;
 };
 
+const QUALITY_PROBLEMS = new Set(['no_start', 'no_end', 'reversed', 'no_type']);
+
+/** ผลตรวจจากตัวส่ง: เก็บเฉพาะค่าที่รู้จัก  null = ตัวส่งไม่ได้รายงาน */
+function normalizeQuality(q) {
+  if (!q || typeof q !== 'object' || Array.isArray(q)) return null;
+  return JSON.stringify(Object.fromEntries(Object.entries(q).filter(([k, p]) => (k === 'DX' || codes.stage.has(k)) && QUALITY_PROBLEMS.has(p))));
+}
+
 class RowError extends Error {}
 
 function need(cond, msg) {
@@ -51,6 +59,7 @@ function normalizeVisit(raw, hospcode) {
     result_code: str(raw.result_code, 2),
     detail: str(raw.detail),
     data_source: str(raw.data_source, 50),
+    data_quality: normalizeQuality(raw.data_quality),
   };
   need(v.visit_date, 'visit_date ไม่ถูกต้อง (YYYY-MM-DD)');
   need(codes.triage.has(v.triage_level), `triage_level ${v.triage_level} ไม่อยู่ในตาราง triage`);
@@ -109,10 +118,10 @@ function makeStore(db, { onDayChanged } = {}) {
   const upsertVisit = db.prepare(`
     INSERT INTO opd_visit (visit_id, hospcode, vn, visit_date, prescription_no, triage_level, service_type, register_type,
       clinic_code, clinic_type, time_appointment, time_arrival, time_regis, time_finished, result_code, detail, data_source,
-      consult, investigation, minute_usage, minute_usage_detail, client_ip, lastupdate)
+      consult, investigation, minute_usage, minute_usage_detail, data_quality, client_ip, lastupdate)
     VALUES (@visit_id, @hospcode, @vn, @visit_date, @prescription_no, @triage_level, @service_type, @register_type,
       @clinic_code, @clinic_type, @time_appointment, @time_arrival, @time_regis, @time_finished, @result_code, @detail, @data_source,
-      @consult, @investigation, @minute_usage, @minute_usage_detail, @client_ip, CURRENT_TIMESTAMP)
+      @consult, @investigation, @minute_usage, @minute_usage_detail, @data_quality, @client_ip, CURRENT_TIMESTAMP)
     ON CONFLICT(visit_id) DO UPDATE SET
       visit_date=excluded.visit_date, prescription_no=excluded.prescription_no, triage_level=excluded.triage_level,
       service_type=excluded.service_type, register_type=excluded.register_type, clinic_code=excluded.clinic_code,
@@ -120,7 +129,7 @@ function makeStore(db, { onDayChanged } = {}) {
       time_regis=excluded.time_regis, time_finished=excluded.time_finished, result_code=excluded.result_code,
       detail=excluded.detail, data_source=excluded.data_source, consult=excluded.consult,
       investigation=excluded.investigation, minute_usage=excluded.minute_usage,
-      minute_usage_detail=excluded.minute_usage_detail, client_ip=excluded.client_ip, lastupdate=CURRENT_TIMESTAMP`);
+      minute_usage_detail=excluded.minute_usage_detail, data_quality=excluded.data_quality, client_ip=excluded.client_ip, lastupdate=CURRENT_TIMESTAMP`);
   const delStamps = db.prepare('DELETE FROM opd_visit_timestamp WHERE visit_id = ?');
   const insStamp = db.prepare(`INSERT INTO opd_visit_timestamp (visit_id, vn, stage_code, reference_type, reference_code,
       clinic_code, clinic_type, time_start, time_end, detail) VALUES (@visit_id, @vn, @stage_code, @reference_type,
@@ -128,6 +137,8 @@ function makeStore(db, { onDayChanged } = {}) {
   const delDiag = db.prepare('DELETE FROM diagnosis_opd WHERE visit_id = ?');
   const insDiag = db.prepare(`INSERT INTO diagnosis_opd (hospcode, visit_id, diagtype, diagcode_type, diagcode)
       VALUES (@hospcode, @visit_id, @diagtype, @diagcode_type, @diagcode)`);
+  const delReject = db.prepare('DELETE FROM visit_reject WHERE hospcode = ? AND vn = ?');
+  const insReject = db.prepare('INSERT OR REPLACE INTO visit_reject (hospcode, vn, visit_date, message) VALUES (?,?,?,?)');
   const logSubmit = db.prepare('INSERT INTO submission_log (hospcode, rows_total, rows_ok, rows_error, client_ip) VALUES (?,?,?,?,?)');
 
   const saveOne = db.transaction(({ visit, stamps, diags }, clientIp) => {
@@ -158,12 +169,16 @@ function makeStore(db, { onDayChanged } = {}) {
         const n = normalizeVisit(raw, hospcode);
         const old = getVisitDate.get(n.visit.visit_id);
         const u = saveOne(n, clientIp);
+        delReject.run(hospcode, n.visit.vn);
         days.add(n.visit.visit_date);
         if (old) days.add(old.visit_date);
         rows.push({ status: 200, message: 'success', rowno, vn, visit_id: n.visit.visit_id, minute_usage: u.minute_usage });
       } catch (e) {
         if (!(e instanceof RowError)) throw e;
         rows.push({ status: 400, message: e.message, rowno, vn, visit_id: null });
+        const key = raw && str(raw.vn, 16);
+        const date = raw && normalizeDate(raw.visit_date);
+        if (key && date && str(raw.hospcode, 9) === hospcode) insReject.run(hospcode, key, date, e.message.slice(0, 200));
       }
     });
     if (onDayChanged) for (const d of days) onDayChanged(hospcode, d);
@@ -198,6 +213,7 @@ function makeStore(db, { onDayChanged } = {}) {
     return visits.map((v) => ({
       ...v,
       minute_usage_detail: v.minute_usage_detail ? JSON.parse(v.minute_usage_detail) : null,
+      data_quality: v.data_quality ? JSON.parse(v.data_quality) : null,
       opd_visit_timestamp: getTs.all(v.visit_id),
       diagnosis_opd: getDx.all(v.visit_id),
     }));

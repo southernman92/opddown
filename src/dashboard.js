@@ -265,6 +265,7 @@ function makeDashboard(db) {
   function visitDetail(visitId) {
     const v = db.prepare('SELECT v.*, h.hospname FROM opd_visit v LEFT JOIN hospital h ON h.hospcode = v.hospcode WHERE v.visit_id = ?').get(visitId);
     if (!v) return null;
+    delete v.data_quality; // ดูได้เฉพาะหน้าคุณภาพข้อมูลซึ่งต้องเข้าสู่ระบบ
     v.minute_usage_detail = v.minute_usage_detail ? JSON.parse(v.minute_usage_detail) : null;
     v.timestamps = db
       .prepare('SELECT stage_code, reference_type, reference_code, clinic_code, clinic_type, time_start, time_end, detail FROM opd_visit_timestamp WHERE visit_id = ? ORDER BY time_start, log_id')

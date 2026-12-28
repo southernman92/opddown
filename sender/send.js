@@ -22,7 +22,8 @@
  *   node sender/send.js --version             # แสดงเวอร์ชัน (commit) ของ sender
  *
  * รอบส่งตามเวลาปกติ ช่วง 20:00-06:00 จะส่งย้อนหลังที่ค้างและตรวจอัปเดตให้เอง (ดู sender/backfill.js)
- * ปิดได้ด้วย AUTO_BACKFILL=0 / AUTO_UPDATE=0
+ * และส่ง 30 วันล่าสุดซ้ำคืนละครั้ง เพื่อให้รายการที่ รพ. แก้ไขภายหลังเข้าระบบเอง
+ * ปิดได้ด้วย AUTO_BACKFILL=0 / AUTO_REFRESH=0 / AUTO_UPDATE=0
  *
  * ตั้งค่าผ่าน environment หรือไฟล์ sender/.env (ดู sender/.env.example)
  */
@@ -31,7 +32,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { parseSqlFile, buildPayload, chunkBySize, mergeFallbackPe, backfillDates } = require('./build');
 const { loadEnv, api, postJson, describeError } = require('./common');
-const { openState, allowance, runBackfill, updateDue } = require('./backfill');
+const { openState, pendingDays, allowance, runBackfill, runRefresh, updateDue } = require('./backfill');
 const { gitVersion } = require('../src/version');
 
 function parseArgs(argv) {
@@ -108,10 +109,13 @@ async function main() {
   try {
     const hospcode = env.HOSPCODE || String((await conn.query(queries.hospcode))[0][0].hospcode);
     let token = null;
+    // ส่ง data_quality เฉพาะปลายทางที่แจ้งว่ารองรับ (ระบบจังหวัด) ส่วนกลางได้รูปแบบเดิมทุกประการ
+    let quality = args.dryRun && Boolean(queries.stamps_incomplete);
     let tokenAt = 0;
     const signIn = async () => {
       const login = await api(`${apiUrl}/login/api-key`, { headers: { api_key: env.API_KEY || '', secret_key: env.SECRET_KEY || '', 'x-sender-version': gitVersion() } });
       token = login.token;
+      quality = Boolean(queries.stamps_incomplete) && Array.isArray(login.features) && login.features.includes('data_quality');
       tokenAt = Date.now();
     };
     if (!args.dryRun) await signIn();
@@ -163,9 +167,16 @@ async function main() {
           }
         }
         const [diags] = await conn.execute(queries.diagnosis, q);
-        const data = buildPayload(hospcode, visits, stamps, diags, env.DATA_SOURCE || 'HOSxP XE');
+        const data = buildPayload(hospcode, visits, stamps, diags, env.DATA_SOURCE || 'HOSxP XE', quality);
         if (args.dryRun) {
           console.log(JSON.stringify({ date: d, count: data.length, sample: data.slice(0, 3) }, null, 2));
+          if (quality) {
+            const n = {};
+            for (const v of data) for (const [k, p] of Object.entries(v.data_quality)) n[`${k} ${p}`] = (n[`${k} ${p}`] || 0) + 1;
+            const without = (code) => data.filter((v) => !v.opd_visit_timestamp.some((t) => t.stage_code === code)).length;
+            console.log(`${d}: ไม่มีเวลาคัดกรองที่ใช้ได้ ${without('SCR')} visit · ไม่มีเวลาพบแพทย์ที่ใช้ได้ ${without('PE')} visit · ไม่มีรหัสวินิจฉัย ${data.filter((v) => !v.diagnosis_opd.length).length} visit`);
+            console.log(`${d}: มีบันทึกแต่เวลาใช้ไม่ได้ (no_start = ไม่มีเวลาเริ่ม, no_end = ไม่มีเวลาสิ้นสุด, reversed = สิ้นสุดก่อนเริ่ม): ${JSON.stringify(n)}`);
+          }
           return;
         }
         let ok = 0;
@@ -206,16 +217,21 @@ async function main() {
         console.error(`ส่งไม่สำเร็จ ${failed.length} วัน ส่งซ้ำด้วย --date: ${failed.join(', ')}`);
         process.exitCode = 1;
       } else if (backfill && !args.dryRun) console.log(`ส่งย้อนหลังครบ ${dayList.length} วัน (${dayList[0]} ถึง ${dayList[dayList.length - 1]})`);
+      const send = async (d) => {
+        await refreshToken();
+        return sendDay(d);
+      };
       if (state && !args.dryRun && (args.backfill || allowance(state, Date.now()))) {
-        const send = async (d) => {
-          await refreshToken();
-          return sendDay(d);
-        };
         const ok = await runBackfill(state, send, { force: args.backfill, describe: describeError }).catch((e) => {
           console.error(`ส่งย้อนหลังไม่สำเร็จ: ${describeError(e)}`);
           return false;
         });
         if (!ok && onlyBackfill) process.exitCode = 1;
+      }
+      // เพิ่งส่งย้อนหลังครบในคืนนี้: ข้อมูลยังใหม่ เริ่มส่งซ้ำคืนถัดไป
+      const fresh = state && Date.now() - Date.parse(state.entry.completedAt) < 20 * 3600000;
+      if (scheduled && state && !pendingDays(state).length && !fresh && env.AUTO_REFRESH !== '0') {
+        await runRefresh(send, { describe: describeError }).catch((e) => console.error(`ส่งซ้ำ 30 วันล่าสุดไม่สำเร็จ: ${describeError(e)}`));
       }
     } finally {
       if (token) await api(`${apiUrl}/login/token-expire`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => {});

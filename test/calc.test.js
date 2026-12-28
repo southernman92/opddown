@@ -27,7 +27,7 @@ test('isKpiVisit ไม่รวม ER และ Telemedicine', () => {
 
 test('ไฟล์ SQL HOSxP แยก query ได้ครบ', () => {
   const q = parseSqlFile(fs.readFileSync(path.join(__dirname, '..', 'sender', 'hosxp-xe4.sql'), 'utf8'));
-  assert.deepStrictEqual(Object.keys(q).sort(), ['check_doctors', 'check_doctors_service_time', 'check_schema', 'clinics', 'diagnosis', 'hospcode', 'stamps', 'stamps_pe_service_time', 'visits']);
+  assert.deepStrictEqual(Object.keys(q).sort(), ['check_doctors', 'check_doctors_service_time', 'check_schema', 'clinics', 'diagnosis', 'hospcode', 'stamps', 'stamps_incomplete', 'stamps_pe_service_time', 'visits']);
   assert.match(q.stamps, /UNION ALL/);
 });
 
@@ -60,14 +60,15 @@ test('chunkBySize แบ่งชุดตามจำนวนแถว', () =>
 });
 
 test('mergeFallbackPe เติม PE จาก service_time เฉพาะ vn ที่ยังไม่มี PE', () => {
+  const t = { time_start: '2026-12-19 09:00:00', time_end: '2026-12-19 09:10:00' };
   const stamps = [
-    { vn: 'V1', stage_code: 'PE', reference_type: 'DR', reference_code: 'ว.1' },
+    { ...t, vn: 'V1', stage_code: 'PE', reference_type: 'DR', reference_code: 'ว.1' },
     { vn: 'V2', stage_code: 'LAB' },
   ];
   const fb = [
-    { vn: 'V1', stage_code: 'PE', reference_type: 'DR', reference_code: 'ว.9' },
-    { vn: 'V2', stage_code: 'PE', reference_type: 'DR', reference_code: 'ว.2' },
-    { vn: 3, stage_code: 'PE', reference_type: null, reference_code: null },
+    { ...t, vn: 'V1', stage_code: 'PE', reference_type: 'DR', reference_code: 'ว.9' },
+    { ...t, vn: 'V2', stage_code: 'PE', reference_type: 'DR', reference_code: 'ว.2' },
+    { ...t, vn: 3, stage_code: 'PE', reference_type: null, reference_code: null },
   ];
   const m = mergeFallbackPe(stamps, fb);
   assert.strictEqual(m.added, 2);

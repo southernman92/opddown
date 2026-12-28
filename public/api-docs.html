@@ -22,6 +22,7 @@
       <a href="/">Dashboard</a>
       <a href="/fiscal.html">ภาพรวมปีงบ</a>
       <a href="/er.html">ห้องฉุกเฉิน</a>
+      <a href="/quality.html">คุณภาพข้อมูล</a>
       <a href="/admin.html">จัดการโรงพยาบาล</a>
       <a href="/api-docs.html" class="active">คู่มือ API</a>
     </nav>
@@ -109,6 +110,7 @@
         <li><b>minute_usage_detail</b> = เวลารวมแยก stage, เวลารับบริการจริง (union ของช่วงเวลาทุก stage) และเวลารอคอยระหว่างขั้นตอน</li>
         <li><b>consult</b> = จำนวน stage CONS · <b>investigation</b> = จำนวน stage LAB, XRAY, PATHO, CYTO</li>
         <li>ตัวชี้วัด OPD 120 นาทีใน Dashboard ไม่นับ ER (clinic_type E) และ Telemedicine (service_type 5) โดยค่าเริ่มต้น</li>
+        <li><b>data_quality</b> (ไม่บังคับ, เฉพาะระบบจังหวัด): บอกขั้นตอนที่มีบันทึกแต่เวลาใช้ไม่ได้ เช่น <code>{"SCR":"no_end","LAB":"no_end"}</code> ค่าได้ <code>no_start</code> <code>no_end</code> <code>reversed</code> และ <code>"DX":"no_type"</code> · ส่ง <code>{}</code> = ตรวจแล้วไม่พบ ใช้ในหน้า "คุณภาพข้อมูล"</li>
         <li><b>ข้อมูลครบถ้วน</b>: Dashboard คิดเวลาเฉลี่ยและร้อยละที่ผ่านเป้าหมายเฉพาะ visit ที่มีทั้ง stage <code>SCR</code> และ <code>PE</code> และเวลารวมไม่เกิน 24 ชั่วโมง visit ที่ขาดขั้นตอนยังรับไว้และนับในจำนวน visit</li>
       </ul>
     </section>
