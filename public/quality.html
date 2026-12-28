@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>คุณภาพข้อมูลราย visit | จังหวัดตรัง</title>
+  <link rel="icon" type="image/png" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="banner" href="/" style="background-image:url('/img/banner-blur.webp')">
+      <img src="/img/banner.webp" srcset="/img/banner-1086.webp 1086w, /img/banner.webp 2172w" sizes="(max-width: 1100px) 100vw, 1100px"
+        width="2172" height="724" alt="ระบบติดตามระยะเวลารอคอยผู้ป่วยนอก (OPD Service Time) โรงพยาบาลสังกัดกระทรวงสาธารณสุข จังหวัดตรัง เป้าหมาย OPD ไม่เกิน 120 นาที" fetchpriority="high">
+    </a>
+    <div class="navbar">
+      <div class="titles">
+        <h1>คุณภาพข้อมูลราย visit</h1>
+        <div class="sub">จังหวัดตรัง · ขาดการบันทึกส่วนไหน เพื่อให้โรงพยาบาลแก้ที่ต้นทาง</div>
+      </div>
+      <nav>
+      <a href="/">Dashboard</a>
+      <a href="/fiscal.html">ภาพรวมปีงบ</a>
+      <a href="/er.html">ห้องฉุกเฉิน</a>
+      <a href="/quality.html" class="active">คุณภาพข้อมูล</a>
+      <a href="/admin.html">จัดการโรงพยาบาล</a>
+      <a href="/api-docs.html">คู่มือ API</a>
+    </nav>
+    </div>
+  </header>
+  <main>
+    <form class="filters" id="filters">
+      <label>ตั้งแต่วันที่ <input type="date" name="date_from" required></label>
+      <label>ถึงวันที่ <input type="date" name="date_to" required></label>
+      <label>โรงพยาบาล
+        <select name="hospcode"><option value="">ทั้งจังหวัด</option></select>
+      </label>
+      <button type="submit">แสดงผล</button>
+      <button type="button" class="ghost" data-days="7">7 วัน</button>
+      <button type="button" class="ghost" data-days="30">30 วัน</button>
+      <span class="muted">ไม่รวมวันนี้ เพราะผู้ป่วยอาจยังรับบริการไม่เสร็จ</span>
+    </form>
+
+    <div id="loginNotice" class="notice" hidden>Dashboard นี้ต้องเข้าสู่ระบบ — เข้าสู่ระบบในหัวข้อ "รายการ visit ที่ต้องแก้" ด้านล่าง</div>
+    <section class="kpis" id="kpis"></section>
+
+    <section class="card gap" id="hintCard" hidden>
+      <h2>ตรวจเรื่องนี้ก่อนไล่แก้ราย visit</h2>
+      <p class="desc">ข้อมูลที่ขาดพร้อมกันทั้ง รพ. มักเกิดจากการตั้งค่าหรือรุ่นของ HIS ไม่ใช่เจ้าหน้าที่ไม่บันทึก</p>
+      <div id="hints"></div>
+    </section>
+
+    <section class="grid">
+      <div class="card span-12">
+        <h2>ขาดหรือผิดที่ส่วนไหน</h2>
+        <p class="desc">1 visit มีได้หลายปัญหา · คลิกแถวเพื่อดูรายการ visit ของปัญหานั้น</p>
+        <div class="table-wrap" style="max-height:none"><table id="tbIssue" class="wrap"></table></div>
+      </div>
+      <div class="card span-12">
+        <h2>รายโรงพยาบาล</h2>
+        <p class="desc">จำนวน visit ที่มีปัญหาในแต่ละส่วน · คลิกแถวเพื่อดูเฉพาะโรงพยาบาลนั้น</p>
+        <div class="table-wrap"><table id="tbHosp"></table></div>
+      </div>
+      <div class="card span-12">
+        <h2>รายห้องตรวจ</h2>
+        <p class="desc">50 ห้องที่มี visit ต้องแก้มากที่สุด · คลิกแถวเพื่อดูรายการ visit ของห้องนั้น</p>
+        <div class="table-wrap"><table id="tbClinic"></table></div>
+      </div>
+      <div class="card span-12" id="listCard">
+        <h2>รายการ visit ที่ต้องแก้</h2>
+        <p class="desc">ค้นใน HOSxP ด้วย VN · ต้องเข้าสู่ระบบ โรงพยาบาลเห็นเฉพาะข้อมูลของตนเอง</p>
+        <form id="hospLogin" class="filters plain" autocomplete="off">
+          <label>API Key ของ รพ. <input name="api_key" required spellcheck="false"></label>
+          <label>Secret Key <input type="password" name="secret_key" required autocomplete="off"></label>
+          <button type="submit">เข้าสู่ระบบ รพ.</button>
+          <span class="muted">ใช้ Key ชุดเดียวกับใน sender/.env · ผู้ดูแล สสจ. เข้าที่หน้า <a href="/admin.html">จัดการโรงพยาบาล</a> แล้วกลับมาหน้านี้</span>
+        </form>
+        <p class="muted" id="loginMsg"></p>
+        <div id="listArea" hidden>
+          <div class="filters plain">
+            <label>ปัญหา <select id="issue"></select></label>
+            <span id="clinicTag"></span>
+            <button type="button" id="btnCsv">ดาวน์โหลด CSV (เปิดด้วย Excel)</button>
+            <button type="button" class="ghost" id="logout">ออกจากระบบ</button>
+            <span class="muted" id="who"></span>
+          </div>
+          <div class="table-wrap list"><table id="tbVisit" class="wrap"></table></div>
+          <div class="pager"><button type="button" class="ghost" id="prev">ก่อนหน้า</button><span id="pageInfo"></span><button type="button" class="ghost" id="next">ถัดไป</button></div>
+        </div>
+      </div>
+    </section>
+
+    <details class="card method">
+      <summary>เกณฑ์ที่ใช้ และทำอย่างไรหลังแก้ข้อมูล</summary>
+      <ul>
+        <li><b>ต้องแก้</b>: ไม่มีเวลาคัดกรอง (เฉพาะ OPD) ไม่มีเวลาพบแพทย์ ไม่มีรหัสวินิจฉัย เวลารวมเกิน 24 ชั่วโมง ไม่ระบุห้องตรวจ ER ไม่บันทึก Triage หรือระบบไม่รับ visit นั้น</li>
+        <li><b>ควรตรวจสอบ</b>: เวลาผิดลำดับ ขั้นตอน 0 นาที หรือมีรายการ Lab, X-ray, Consult, รับยา, ชำระเงิน แต่เวลาไม่ครบ บางรายอาจถูกต้องอยู่แล้ว</li>
+        <li>visit ที่ไม่มี Lab, X-ray, Consult, รับยา หรือชำระเงินเลย ไม่นับว่าขาด เพราะผู้ป่วยบางรายไม่ต้องใช้</li>
+        <li>ผู้ป่วยที่ปฏิเสธการรักษา หนีกลับ หรือเสียชีวิตก่อนถึง รพ. ไม่นับว่าขาดการพบแพทย์และวินิจฉัย</li>
+        <li>"ไม่พบบันทึก" หมายถึงไม่พบในตาราง HOSxP ที่ตัวส่งอ่าน รพ. ที่บันทึกไว้ที่อื่นให้แจ้ง สสจ. เพื่อปรับ SQL</li>
+        <li>หลังแก้ใน HOSxP ตัวส่งรุ่นใหม่ส่ง 30 วันล่าสุดซ้ำให้เองคืนละครั้ง ช่วง 20:00–06:00 ถ้าต้องการเร็วกว่านั้นหรือเกิน 30 วัน ใช้ <code>node sender/send.js --from 2026-12-01 --to 2026-12-15</code></li>
+      </ul>
+    </details>
+  </main>
+
+  <footer>ข้อมูลส่งจากระบบ HIS ของโรงพยาบาล · เกณฑ์ข้อมูลครบถ้วนเดียวกับ Dashboard OPD · รายการที่ต้องแก้เป็นเกณฑ์ของระบบจังหวัด</footer>
+
+  <script src="/common.js"></script>
+  <script src="/quality.js"></script>
+</body>
+</html>

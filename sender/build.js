@@ -38,13 +38,35 @@ function toDate(v) {
   return s(v) ? String(v).slice(0, 10) : null;
 }
 
+/** เวลาของขั้นตอนใช้ได้หรือไม่: null = ใช้ได้, 'empty' = ว่างทั้งคู่, no_start / no_end / reversed = บันทึกไม่ครบหรือผิดลำดับ */
+function stampProblem(start, end) {
+  if (!start && !end) return 'empty';
+  if (!start) return 'no_start';
+  if (!end) return 'no_end';
+  return parseTime(end) < parseTime(start) ? 'reversed' : null;
+}
+const PROBLEMS = ['reversed', 'no_end', 'no_start']; // มีหลายแถว: รายงานเหตุแรกที่พบตามลำดับนี้
+
+/** ขั้นตอนที่มีแถวใน HIS แต่ไม่มีแถวใดใช้ได้เลย -> { SCR: 'no_end', ... } ขั้นตอนที่ไม่มีแถวเลยจะไม่อยู่ในผลลัพธ์ */
+function stageProblems(rows) {
+  const by = {};
+  for (const t of rows) if (t.stage_code) (by[t.stage_code] = by[t.stage_code] || []).push(stampProblem(t.time_start, t.time_end));
+  const out = {};
+  for (const [code, list] of Object.entries(by)) {
+    const p = !list.includes(null) && PROBLEMS.find((x) => list.includes(x));
+    if (p) out[code] = p;
+  }
+  return out;
+}
+
 /**
  * @param hospcode รหัสสถานพยาบาล
  * @param visits rows จาก query visits
  * @param stamps rows จาก query stamps
  * @param diags rows จาก query diagnosis
+ * @param quality true = แนบ data_quality และส่ง visit ที่ไม่มีเวลาลงทะเบียนให้ระบบจังหวัดบันทึกว่าไม่รับ (ห้ามใช้กับส่วนกลาง)
  */
-function buildPayload(hospcode, visits, stamps, diags, dataSource = 'HOSxP XE') {
+function buildPayload(hospcode, visits, stamps, diags, dataSource = 'HOSxP XE', quality = false) {
   const byVn = (rows) => {
     const m = new Map();
     for (const r of rows) {
@@ -60,8 +82,8 @@ function buildPayload(hospcode, visits, stamps, diags, dataSource = 'HOSxP XE') 
   for (const v of visits) {
     const vn = String(v.vn);
     const regis = toTime(v.time_regis);
-    if (!regis) continue;
-    const ts = (st.get(vn) || [])
+    if (!regis && !quality) continue;
+    const all = (st.get(vn) || [])
       .map((t) => ({
         stage_code: s(t.stage_code),
         reference_type: s(t.reference_type),
@@ -70,12 +92,15 @@ function buildPayload(hospcode, visits, stamps, diags, dataSource = 'HOSxP XE') 
         clinic_type: s(v.clinic_type) || 'G',
         time_start: toTime(t.time_start),
         time_end: toTime(t.time_end),
-      }))
-      .filter((t) => t.stage_code && t.time_start && t.time_end && parseTime(t.time_end) >= parseTime(t.time_start))
+      }));
+    const ts = all
+      .filter((t) => t.stage_code && stampProblem(t.time_start, t.time_end) === null)
       .sort((a, b) => parseTime(a.time_start) - parseTime(b.time_start));
     // time_finished = เวลาสิ้นสุดของขั้นตอนสุดท้าย (ถ้าไม่มี stage ใช้ time_regis)
     let finished = parseTime(regis);
     for (const t of ts) finished = Math.max(finished, parseTime(t.time_end));
+    const dxRows = dx.get(vn) || [];
+    const typed = dxRows.filter((d) => d.diagtype !== null && d.diagtype !== undefined);
     out.push({
       hospcode,
       vn,
@@ -93,9 +118,8 @@ function buildPayload(hospcode, visits, stamps, diags, dataSource = 'HOSxP XE') 
       result_code: s(v.result_code),
       data_source: dataSource,
       opd_visit_timestamp: ts,
-      diagnosis_opd: (dx.get(vn) || [])
-        .filter((d) => d.diagtype !== null && d.diagtype !== undefined)
-        .map((d) => ({ diagtype: Number(d.diagtype), diagcode_type: s(d.diagcode_type) || 'WHO', diagcode: s(d.diagcode) })),
+      diagnosis_opd: typed.map((d) => ({ diagtype: Number(d.diagtype), diagcode_type: s(d.diagcode_type) || 'WHO', diagcode: s(d.diagcode) })),
+      ...(quality ? { data_quality: { ...stageProblems(all), ...(dxRows.length && !typed.length ? { DX: 'no_type' } : {}) } } : {}),
     });
   }
   return out;
@@ -120,11 +144,12 @@ function chunkBySize(items, maxBytes = 4 * 1024 * 1024, maxRows = 1000) {
   return chunks;
 }
 
-/** เพิ่ม PE สำรอง (service_time) เฉพาะ vn ที่ยังไม่มี PE จาก ovst_service_time */
+/** เพิ่ม PE สำรอง (service_time) เฉพาะ vn ที่ยังไม่มี PE ที่ใช้ได้จาก ovst_service_time  (added = จำนวนที่เวลาใช้ได้จริง) */
 function mergeFallbackPe(stamps, fallback) {
-  const hasPe = new Set(stamps.filter((t) => t.stage_code === 'PE').map((t) => String(t.vn)));
+  const usable = (t) => stampProblem(toTime(t.time_start), toTime(t.time_end)) === null;
+  const hasPe = new Set(stamps.filter((t) => t.stage_code === 'PE' && usable(t)).map((t) => String(t.vn)));
   const add = fallback.filter((t) => !hasPe.has(String(t.vn)));
-  return { stamps: add.length ? stamps.concat(add) : stamps, added: add.length };
+  return { stamps: add.length ? stamps.concat(add) : stamps, added: add.filter(usable).length };
 }
 
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);

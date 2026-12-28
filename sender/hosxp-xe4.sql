@@ -42,7 +42,13 @@ LEFT JOIN (SELECT hn, nextdate, MIN(nexttime) AS nexttime
            FROM oapp WHERE nextdate = :vstdate GROUP BY hn, nextdate) oa ON oa.hn = o.hn
 WHERE o.vstdate = :vstdate;
 
+-- name: stamps_incomplete
+-- บอก send.js ว่า query stamps คืนแถวที่เวลาไม่ครบด้วย จึงรายงานได้ว่า "มีบันทึกแต่ไม่ครบ" หรือ "ไม่มีบันทึกเลย"
+-- (sender/local.sql ที่ยังกรองแถวเวลาไม่ครบออก ไม่ต้องมี query นี้)
+SELECT 1;
+
 -- name: stamps
+-- ไม่กรองแถวที่เวลาเริ่มหรือสิ้นสุดว่าง: build.js ไม่ส่งเวลาที่ไม่ครบ แต่ใช้บอก รพ. ว่าขาดเวลาใด (data_quality)
 -- คัดกรอง (SCR) : opd_dep_queue ของจุดคัดกรอง (accept_datetime เริ่มใช้ 28 ก.ย. 69)
 SELECT q.vn, 'SCR' AS stage_code, NULL AS reference_type, NULL AS reference_code,
        q.depcode AS clinic_code,
@@ -50,7 +56,7 @@ SELECT q.vn, 'SCR' AS stage_code, NULL AS reference_type, NULL AS reference_code
        q.finish_datetime AS time_end
 FROM opd_dep_queue q
 JOIN ovst o ON o.vn = q.vn
-WHERE o.vstdate = :vstdate AND q.depcode = :screen_dep AND q.finish_datetime IS NOT NULL
+WHERE o.vstdate = :vstdate AND q.depcode = :screen_dep
 
 UNION ALL
 -- พบแพทย์ (PE) : ovst_service_time ประเภท DOCTOR + เลขที่ ว. ของแพทย์
@@ -68,7 +74,6 @@ FROM ovst_service_time st
 JOIN ovst o ON o.vn = st.vn
 LEFT JOIN doctor d ON d.code = st.doctor
 WHERE o.vstdate = :vstdate AND st.ovst_service_time_type_code = 'DOCTOR'
-  AND st.service_begin_datetime IS NOT NULL AND st.service_end_datetime IS NOT NULL
 
 UNION ALL
 -- ส่งตรวจทางห้องปฏิบัติการ (LAB) : lab_head สั่ง -> รายงานผล
@@ -77,7 +82,7 @@ SELECT l.vn, 'LAB', 'ORDNO', CAST(l.lab_order_number AS CHAR), NULL,
        CONCAT(l.report_date, ' ', l.report_time)
 FROM lab_head l
 JOIN ovst o ON o.vn = l.vn
-WHERE o.vstdate = :vstdate AND l.report_date IS NOT NULL AND l.report_time IS NOT NULL
+WHERE o.vstdate = :vstdate
 
 UNION ALL
 -- ส่งตรวจทางรังสี (XRAY) : xray_report ขอ -> ถ่ายภาพ (ไม่มีเวลาอ่านผล)
@@ -86,7 +91,7 @@ SELECT x.vn, 'XRAY', 'ORDNO', CAST(x.xn AS CHAR), NULL,
        CONCAT(x.accept_date, ' ', x.accept_time)
 FROM xray_report x
 JOIN ovst o ON o.vn = x.vn
-WHERE o.vstdate = :vstdate AND x.accept_date IS NOT NULL AND x.accept_time IS NOT NULL
+WHERE o.vstdate = :vstdate
 
 UNION ALL
 -- Consult (CONS) : doctor_consult ส่งปรึกษา -> ตอบกลับ
@@ -95,7 +100,7 @@ SELECT c.vn, 'CONS', NULL, NULL, NULL,
        CONCAT(c.reply_date, ' ', c.reply_time)
 FROM doctor_consult c
 JOIN ovst o ON o.vn = c.vn
-WHERE o.vstdate = :vstdate AND c.reply_date IS NOT NULL AND c.reply_time IS NOT NULL
+WHERE o.vstdate = :vstdate
 
 UNION ALL
 -- รับยา (DRUG) : rx_stat ตรวจสอบใบสั่งยา -> จ่ายยา
@@ -104,7 +109,7 @@ SELECT r.vn, 'DRUG', 'AREA', 'RX-OPD', NULL,
        r.dispense_datetime
 FROM rx_stat r
 JOIN ovst o ON o.vn = r.vn
-WHERE o.vstdate = :vstdate AND r.dispense_datetime IS NOT NULL
+WHERE o.vstdate = :vstdate
 
 UNION ALL
 -- ชำระเงิน (CASH) : rcpt_print เวลาพิมพ์ใบเสร็จ (เฉพาะผู้จ่ายเงิน)
@@ -138,7 +143,7 @@ ORDER BY provider_type_code;
 -- พบแพทย์ (PE) สำรอง สำหรับ รพ. ที่ไม่บันทึก ovst_service_time (เช่น HOSxP v.3 / หยุดบันทึกตั้งแต่ มี.ค. 69)
 -- service_time.service5 = เริ่มตรวจ (แพทย์เรียกเข้าห้องตรวจ), service12 = ตรวจเสร็จ (บันทึกสั่งยา/จบการตรวจ)
 -- แพทย์ = ovst.doctor (แพทย์ผู้ตรวจของ visit) ; send.js ใช้เฉพาะ vn ที่ไม่มี PE จาก ovst_service_time
--- เป็นเวลาที่ HOSxP บันทึกจริง ไม่ใช่ค่าประมาณ; ถ้าไม่มีเวลาครบทั้งสองค่า หรือเวลาจบก่อนเวลาเริ่ม จะไม่ส่ง
+-- เป็นเวลาที่ HOSxP บันทึกจริง ไม่ใช่ค่าประมาณ; ถ้าไม่มีเวลาครบทั้งสองค่า หรือเวลาจบก่อนเวลาเริ่ม จะไม่ส่งเป็นเวลา แต่รายงานใน data_quality
 SELECT o.vn, 'PE' AS stage_code,
        CASE WHEN d.provider_type_code = '01' THEN 'DR'
             WHEN d.provider_type_code = '02' THEN 'DENT'
@@ -146,14 +151,13 @@ SELECT o.vn, 'PE' AS stage_code,
        CASE WHEN d.provider_type_code IN ('01', '02') THEN COALESCE(NULLIF(TRIM(d.licenseno), ''), CONCAT('HX', d.code))
             ELSE NULLIF(TRIM(d.licenseno), '') END AS reference_code,
        o.main_dep AS clinic_code,
-       CONCAT(o.vstdate, ' ', s.service5) AS time_start,
-       CONCAT(o.vstdate, ' ', s.service12) AS time_end
+       CASE WHEN s.service5 > '00:00:00' THEN CONCAT(o.vstdate, ' ', s.service5) END AS time_start,
+       CASE WHEN s.service12 > '00:00:00' THEN CONCAT(o.vstdate, ' ', s.service12) END AS time_end
 FROM service_time s
 JOIN ovst o ON o.vn = s.vn
 LEFT JOIN doctor d ON d.code = o.doctor
 WHERE o.vstdate = :vstdate
-  AND s.service5 IS NOT NULL AND s.service5 > '00:00:00'
-  AND s.service12 IS NOT NULL AND s.service12 >= s.service5;
+  AND (s.service5 > '00:00:00' OR s.service12 > '00:00:00');
 
 -- name: check_doctors_service_time
 -- ใช้กับ --check-doctors : แพทย์จาก ovst.doctor ของ visit ที่มีเวลาใน service_time
