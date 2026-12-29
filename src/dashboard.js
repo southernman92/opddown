@@ -102,7 +102,7 @@ function makeDashboard(db) {
     const f = buildFilter(q);
     const visits = db
       .prepare(`SELECT v.visit_id, v.hospcode, v.vn, v.visit_date, v.triage_level, v.service_type, v.register_type, v.clinic_code,
-          v.clinic_type, v.time_regis, v.time_finished, v.minute_usage, v.minute_usage_detail, v.consult, v.investigation,
+          v.clinic_type, v.time_regis, v.time_finished, v.minute_usage, v.minute_usage_detail, v.data_quality, v.consult, v.investigation,
           v.result_code, h.hospname, c.clinic_name
         FROM opd_visit v
         LEFT JOIN hospital h ON h.hospcode = v.hospcode
@@ -142,7 +142,9 @@ function makeDashboard(db) {
 
     // stage: เวลาเฉลี่ยต่อ visit ที่มี stage นั้น
     const stageAcc = {};
+    const stageBad = {}; // มีรายการของขั้นตอนนั้นแต่เวลาไม่ครบ (ตัวส่งรายงาน) จึงไม่อยู่ในค่าเฉลี่ย
     for (const v of withDetail) {
+      if (v.data_quality && v.data_quality !== '{}') for (const code of Object.keys(JSON.parse(v.data_quality))) stageBad[code] = (stageBad[code] || 0) + 1;
       for (const [code, m] of Object.entries(v.detail.stages || {})) {
         stageAcc[code] = stageAcc[code] || { stage_code: code, stage_name: stageName[code] || code, visits: 0, total: 0 };
         stageAcc[code].visits += 1;
@@ -151,7 +153,7 @@ function makeDashboard(db) {
     }
     const order = ref.staging.map((s) => s.stage_code);
     const by_stage = Object.values(stageAcc)
-      .map((s) => ({ stage_code: s.stage_code, stage_name: s.stage_name, visits: s.visits, avg: r1(s.total / s.visits) }))
+      .map((s) => ({ stage_code: s.stage_code, stage_name: s.stage_name, visits: s.visits, incomplete: stageBad[s.stage_code] || 0, avg: r1(s.total / s.visits) }))
       .sort((a, b) => order.indexOf(a.stage_code) - order.indexOf(b.stage_code));
     if (withDetail.length) {
       by_stage.push({ stage_code: 'WAIT', stage_name: 'รอระหว่างขั้นตอน', visits: withDetail.length, avg: overall.avg_wait });

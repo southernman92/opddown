@@ -128,6 +128,14 @@
     });
 
     const st = r.by_stage;
+    // ขั้นตอนที่เวลาครบต่ำกว่า 80% ของ visit ที่มีรายการ: ค่าเฉลี่ยมาจากผู้ป่วยบางส่วน
+    const part = st.filter((s) => s.incomplete && s.visits / (s.visits + s.incomplete) < 0.8);
+    const note = document.getElementById('stageNote');
+    note.hidden = !part.length;
+    note.replaceChildren(
+      ...part.map((s) => el('p', {}, `${s.stage_name}: เวลาครบ ${fmt(s.visits)} จาก ${fmt(s.visits + s.incomplete)} visit ที่มีรายการ (${fmt((s.visits * 100) / (s.visits + s.incomplete), 0)}%) ค่าเฉลี่ยจึงมาจากผู้ป่วยบางส่วน`)),
+      part.some((s) => s.stage_code === 'DRUG') ? el('p', {}, 'visit ที่ไม่มีเวลาจ่ายยาเสร็จ เวลารวมสิ้นสุดที่ขั้นตอนก่อนหน้า จึงอาจสั้นกว่าจริง') : '',
+    );
     chart('chStage', {
       type: 'bar',
       data: {
@@ -136,7 +144,7 @@
       },
       options: {
         indexAxis: 'y',
-        plugins: { legend: { display: false }, tooltip: { callbacks: { afterLabel: (ctx) => `${fmt(st[ctx.dataIndex].visits)} visit` } } },
+        plugins: { legend: { display: false }, tooltip: { callbacks: { afterLabel: (ctx) => `${fmt(st[ctx.dataIndex].visits)} visit${st[ctx.dataIndex].incomplete ? ` · บันทึกไม่ครบอีก ${fmt(st[ctx.dataIndex].incomplete)} visit` : ''}` } } },
         scales: { x: { beginAtZero: true, title: { display: true, text: 'นาที' } } },
       },
     });

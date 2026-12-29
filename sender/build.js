@@ -155,6 +155,15 @@ function mergeFallback(stamps, fallback, stage) {
 /** PE สำรองจาก service_time เมื่อไม่มีใน ovst_service_time */
 const mergeFallbackPe = (stamps, fallback) => mergeFallback(stamps, fallback, 'PE');
 
+/** แหล่งเวลารับยา: rx_stat (ค่าเริ่มต้น) | service_time ; null = ค่าที่ไม่รู้จัก */
+function drugSource(v) {
+  const x = String(v || 'rx_stat').trim().toLowerCase();
+  return ['rx_stat', 'service_time'].includes(x) ? x : null;
+}
+
+/** ใช้เวลารับยาจากแหล่งเดียว ไม่ปนกัน เพราะจุดเริ่มและจุดสิ้นสุดของแต่ละแหล่งต่างกัน */
+const replaceStage = (stamps, rows, stage) => stamps.filter((t) => t.stage_code !== stage).concat(rows);
+
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 /**
@@ -180,4 +189,4 @@ function backfillDates({ fy, from, to }, today) {
   return out;
 }
 
-module.exports = { backfillDates, parseSqlFile, buildPayload, chunkBySize, mergeFallback, mergeFallbackPe, toTime, stampProblem };
+module.exports = { backfillDates, parseSqlFile, buildPayload, chunkBySize, mergeFallback, mergeFallbackPe, drugSource, replaceStage, toTime, stampProblem };
