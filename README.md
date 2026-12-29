@@ -204,3 +204,11 @@ sender รุ่นใหม่ (`sender/hosxp-xe4.sql`) ส่ง `DR` เฉ�
 ตรวจโครงสร้างฐานข้อมูลแบบอ่านอย่างเดียวด้วย `node sender/send.js --check-schema --date YYYY-MM-DD`
 
 API `GET /api/dashboard/summary` เพิ่มฟิลด์ `overall.doctors` และใน `by_hour[]`: `doctors`, `doctors_max`, `pe_visits`, `patients_per_doctor`
+
+### รายงานรายเดือน แยกในเวลา/นอกเวลาราชการ (`/doctors.html`)
+
+- ราย รพ. รายวัน ทุกช่วงเวลา ดาวน์โหลด CSV และพิมพ์ได้ · API `GET /api/dashboard/doctors?month=YYYY-MM&hospcode=&scope=all|opd|er` (`src/doctors.js`)
+- ในเวลาราชการ = จันทร์-ศุกร์ 08:30-16:30 ที่ไม่ใช่วันหยุดราชการ ชั่วโมง 08 และ 16 จึงแบ่งช่วงละ 30 นาที
+- วันหยุดราชการอยู่ใน `src/holidays.js` (ต.ค. 2569 - ธ.ค. 2570) เพิ่ม/เอาออกได้ด้วย `HOLIDAYS_EXTRA` ใน `.env`
+- ใช้กฎนับแพทย์เดียวกับ Dashboard แต่ค่าเริ่มต้นรวม ER และจัดวันตามเวลาที่เริ่มตรวจจริง
+- รพ. ที่ไม่พบแพทย์จะมีหมายเหตุสาเหตุและวิธีแก้ (`diagnose`) เฉพาะสิ่งที่ข้อมูลบนเซิร์ฟเวอร์บอกได้ นอกนั้นให้คำสั่งตรวจที่ รพ.

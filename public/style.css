@@ -147,3 +147,23 @@ table.wrap td { white-space: normal; vertical-align: top; } table.wrap td.num, t
 .table-wrap.list { max-height: 640px; }
 .tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .pager { display: flex; gap: 12px; align-items: center; justify-content: center; margin-top: 10px; font-size: 14px; }
+/* หน้าแพทย์รายชั่วโมง */
+.filters label, .filters select { max-width: 100%; }
+#tbSummary th { white-space: normal; vertical-align: bottom; min-width: 84px; }
+.remark { border-top: 1px solid var(--line); padding: 10px 0; font-size: 14px; }
+.remark .cause { color: #991b1b; } .remark ol { margin: 4px 0 0; padding-left: 22px; } .remark pre { margin: 4px 0 8px; padding: 6px 10px; }
+.table-wrap.doctors { max-height: none; }
+table.heat { font-size: 13px; } table.heat th, table.heat td { padding: 4px 5px; }
+table.heat .slot { text-align: center; min-width: 30px; font-variant-numeric: tabular-nums; } table.heat .slot.zero { color: #9ca3af; }
+table.heat thead th { text-align: center; } table.heat th.in-h { background: #ede9fe; color: #4c1d95; } table.heat th.out-h { background: #fef3c7; color: #78350f; }
+table.heat .day { position: sticky; left: 0; background: #fff; z-index: 1; text-align: left; } table.heat .day small { display: block; font-size: 11px; color: var(--muted); max-width: 120px; white-space: normal; line-height: 1.25; }
+table.heat tr.off .day { color: #b45309; } table.heat .none { color: var(--muted); font-size: 12.5px; }
+table.heat tfoot td { border-top: 1px solid #c4b5fd; font-weight: 600; }
+.key { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; } .key.in { background: rgba(124, 58, 237, 0.5); } .key.out { background: rgba(217, 119, 6, 0.5); }
+@media print {
+  @page { size: A4 landscape; margin: 8mm; }
+  body { background: #fff; } * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  header.top .banner, header.top nav, .filters, .method, footer { display: none; }
+  main { padding: 0; } .card.hosp { break-before: page; border: none; padding: 0; } .table-wrap { overflow: visible; max-height: none; }
+  table.heat { font-size: 9px; } table.heat th, table.heat td { padding: 2px; } table.heat .slot { min-width: 0; } table.heat .day small { font-size: 8px; }
+}
