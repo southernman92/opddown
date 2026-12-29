@@ -16,6 +16,7 @@
  *   node sender/send.js --dry-run             # แสดง JSON ไม่ส่งจริง
  *   node sender/send.js --check-doctors       # ตรวจจำนวนแพทย์ตาม provider_type_code (ไม่ส่งข้อมูล)
  *   node sender/send.js --check-schema        # ตรวจตาราง/คอลัมน์ HOSxP ที่ใช้ และจำนวนแถววันนี้ (อ่านอย่างเดียว)
+ *   node sender/send.js --check-screen --date 2026-12-28   # หา depcode จุดคัดกรองสำหรับ HOSXP_SCREEN_DEPCODE (อ่านอย่างเดียว ไม่ส่งข้อมูล)
  *
  * HOSXP_PE_SOURCE = auto (ค่าเริ่มต้น: ovst_service_time ก่อน ถ้า vn ไหนไม่มีใช้ service_time)
  *                 | ovst_service_time | service_time
@@ -49,6 +50,7 @@ function parseArgs(argv) {
     else if (argv[i] === '--dry-run') a.dryRun = true;
     else if (argv[i] === '--check-doctors') a.checkDoctors = a.dryRun = true;
     else if (argv[i] === '--check-schema') a.checkSchema = a.dryRun = true;
+    else if (argv[i] === '--check-screen') a.checkScreen = a.dryRun = true;
   }
   return a;
 }
@@ -136,6 +138,10 @@ async function main() {
         if (args.checkSchema) {
           await checkSchema(conn, queries, q);
           return 'stop';
+        }
+        if (args.checkScreen) {
+          await checkScreen(conn, q);
+          return;
         }
         if (args.checkDoctors) {
           const [rows] = await conn.execute(queries.check_doctors, q);
@@ -253,6 +259,27 @@ function autoUpdate() {
   } catch (e) {
     console.warn(`ตรวจอัปเดตไม่ได้: ${e.message}`);
   }
+}
+
+/** แผนกที่มีคิวในวันนั้น เพื่อหาว่าจุดคัดกรองจริงคือ depcode ใด (นับจำนวนเท่านั้น ไม่แสดงข้อมูลผู้ป่วย) */
+async function checkScreen(conn, q) {
+  const [[{ n }]] = await conn.execute('SELECT COUNT(*) n FROM ovst WHERE vstdate = :vstdate', q);
+  const [rows] = await conn.execute(
+    `SELECT q.depcode, MAX(k.department) AS department, COUNT(DISTINCT q.vn) AS visits,
+            COUNT(DISTINCT CASE WHEN COALESCE(q.accept_datetime, q.queue_datetime) IS NOT NULL AND q.finish_datetime IS NOT NULL THEN q.vn END) AS with_time
+     FROM opd_dep_queue q JOIN ovst o ON o.vn = q.vn
+     LEFT JOIN kskdepartment k ON k.depcode = q.depcode
+     WHERE o.vstdate = :vstdate GROUP BY q.depcode ORDER BY visits DESC LIMIT 40`,
+    q,
+  );
+  console.log(`${q.vstdate}: visit ทั้งหมด ${n} · HOSXP_SCREEN_DEPCODE ที่ตั้งไว้ = ${q.screen_dep}`);
+  if (!n) return console.log('ไม่มี visit ในวันที่ระบุ ให้ระบุวันทำการด้วย --date YYYY-MM-DD');
+  if (!rows.length) return console.log('ตาราง opd_dep_queue ไม่มีข้อมูลของวันที่ระบุเลย: รพ. ไม่ได้ใช้ระบบคิวแผนกที่บันทึกเวลาคัดกรอง การเปลี่ยน depcode จะไม่ช่วย');
+  console.table(rows.map((r) => ({ depcode: r.depcode, แผนก: r.department, visit: Number(r.visits), เวลาครบ: Number(r.with_time), ใช้อยู่: String(r.depcode) === q.screen_dep ? '<<' : '' })));
+  const cur = rows.find((r) => String(r.depcode) === q.screen_dep);
+  if (cur && Number(cur.with_time)) console.log('depcode ที่ตั้งไว้มีเวลาคัดกรองที่ใช้ได้');
+  else if (cur) console.log('depcode ที่ตั้งไว้มีคิว แต่ไม่มีเวลาเริ่มหรือเวลาเสร็จ (finish_datetime): จุดคัดกรองต้องกดรับและกดเสร็จคิวใน HOSxP');
+  else console.log('depcode ที่ตั้งไว้ไม่มีคิวเลย: เลือกแถวที่เป็นจุดคัดกรอง/ซักประวัติจากตาราง แล้วแก้ HOSXP_SCREEN_DEPCODE ใน sender/.env');
 }
 
 async function checkSchema(conn, queries, q) {

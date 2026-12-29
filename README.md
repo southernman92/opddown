@@ -194,6 +194,8 @@ sender รุ่นใหม่ (`sender/hosxp-xe4.sql`) ส่ง `DR` เฉ�
 
 รพ. ที่ไม่บันทึก `ovst_service_time` (เช่น HOSxP v.3) ตัวส่งจะเติมเวลาพบแพทย์จาก `service_time.service5` (เริ่มตรวจ) – `service12` (ตรวจเสร็จ)
 และแพทย์จาก `ovst.doctor` ให้อัตโนมัติ เฉพาะ visit ที่ไม่มี PE จาก `ovst_service_time` (ตั้ง `HOSXP_PE_SOURCE=ovst_service_time` เพื่อปิด)
+ถ้า Dashboard แจ้งว่า รพ. "ไม่มีเวลาคัดกรอง" ให้หา depcode ของจุดคัดกรองจริงด้วย `node sender/send.js --check-screen --date YYYY-MM-DD`
+(อ่านอย่างเดียว) แล้วแก้ `HOSXP_SCREEN_DEPCODE` ใน `sender/.env`
 ตรวจโครงสร้างฐานข้อมูลแบบอ่านอย่างเดียวด้วย `node sender/send.js --check-schema --date YYYY-MM-DD`
 
 API `GET /api/dashboard/summary` เพิ่มฟิลด์ `overall.doctors` และใน `by_hour[]`: `doctors`, `doctors_max`, `pe_visits`, `patients_per_doctor`
