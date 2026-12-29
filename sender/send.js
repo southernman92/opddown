@@ -20,6 +20,7 @@
  *
  * HOSXP_PE_SOURCE = auto (ค่าเริ่มต้น: ovst_service_time ก่อน ถ้า vn ไหนไม่มีใช้ service_time)
  *                 | ovst_service_time | service_time
+ * HOSXP_DRUG_SOURCE = rx_stat (ค่าเริ่มต้น) | service_time (service6 รับใบสั่งยา -> service16 จ่ายยาเสร็จ ต้องให้ห้องยายืนยันก่อน)
  *   node sender/send.js --version             # แสดงเวอร์ชัน (commit) ของ sender
  *
  * รอบส่งตามเวลาปกติ ช่วง 20:00-06:00 จะส่งย้อนหลังที่ค้างและตรวจอัปเดตให้เอง (ดู sender/backfill.js)
@@ -31,7 +32,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { parseSqlFile, buildPayload, chunkBySize, mergeFallback, mergeFallbackPe, backfillDates } = require('./build');
+const { parseSqlFile, buildPayload, chunkBySize, mergeFallback, mergeFallbackPe, drugSource, replaceStage, backfillDates } = require('./build');
 const { loadEnv, api, postJson, describeError } = require('./common');
 const { openState, pendingDays, allowance, runBackfill, runRefresh, releaseOwnLock, updateDue, applyScreen } = require('./backfill');
 const screen = require('./screen');
@@ -115,6 +116,10 @@ async function main() {
   const dayList = onlyBackfill ? [] : dates(args);
   const backfill = Boolean(args.fy || args.from);
   const queries = parseSqlFile(fs.readFileSync(sqlFile, 'utf8'));
+  // sender/local.sql เดิมไม่มี query ที่เพิ่มภายหลัง: ใช้จากไฟล์มาตรฐาน
+  const standard = parseSqlFile(fs.readFileSync(path.join(__dirname, 'hosxp-xe4.sql'), 'utf8'));
+  const drugFrom = drugSource(env.HOSXP_DRUG_SOURCE) || 'rx_stat';
+  if (!drugSource(env.HOSXP_DRUG_SOURCE)) console.warn(`HOSXP_DRUG_SOURCE=${env.HOSXP_DRUG_SOURCE} ไม่ถูกต้อง ใช้ rx_stat แทน (เลือกได้ rx_stat หรือ service_time)`);
 
   const mysql = require('mysql2/promise');
   const conn = await mysql.createConnection({
@@ -164,7 +169,7 @@ async function main() {
       const sendDay = async (d) => {
         const q = { ...p, vstdate: d };
         if (args.checkSchema) {
-          await checkSchema(conn, queries, q);
+          await checkSchema(conn, standard, q);
           return 'stop';
         }
         if (args.checkScreen) {
@@ -206,6 +211,15 @@ async function main() {
             console.warn(`${d}: อ่าน service_time ไม่ได้ (ข้ามการเติม PE): ${e.message}`);
           }
         }
+        if (drugFrom === 'service_time') {
+          try {
+            const [rows] = await conn.execute(queries.stamps_drug_service_time || standard.stamps_drug_service_time, q);
+            stamps = replaceStage(stamps, rows, 'DRUG');
+          } catch (e) {
+            if (e.fatal) throw e;
+            console.warn(`${d}: อ่านเวลารับยาจาก service_time ไม่ได้ (ใช้ rx_stat ตามเดิม): ${e.message}`);
+          }
+        }
         const [diags] = await conn.execute(queries.diagnosis, q);
         const data = buildPayload(hospcode, visits, stamps, diags, env.DATA_SOURCE || 'HOSxP XE', quality);
         if (args.dryRun) {
@@ -215,6 +229,8 @@ async function main() {
             for (const v of data) for (const [k, p] of Object.entries(v.data_quality)) n[`${k} ${p}`] = (n[`${k} ${p}`] || 0) + 1;
             const without = (code) => data.filter((v) => !v.opd_visit_timestamp.some((t) => t.stage_code === code)).length;
             console.log(`${d}: ไม่มีเวลาคัดกรองที่ใช้ได้ ${without('SCR')} visit · ไม่มีเวลาพบแพทย์ที่ใช้ได้ ${without('PE')} visit · ไม่มีรหัสวินิจฉัย ${data.filter((v) => !v.diagnosis_opd.length).length} visit`);
+            const drug = data.filter((v) => v.opd_visit_timestamp.some((t) => t.stage_code === 'DRUG')).length;
+            console.log(`${d}: เวลารับยาจาก ${drugFrom}: ครบ ${drug} visit · บันทึกไม่ครบ ${data.filter((v) => v.data_quality.DRUG).length} visit`);
             console.log(`${d}: มีบันทึกแต่เวลาใช้ไม่ได้ (no_start = ไม่มีเวลาเริ่ม, no_end = ไม่มีเวลาสิ้นสุด, reversed = สิ้นสุดก่อนเริ่ม): ${JSON.stringify(n)}`);
           }
           return;
@@ -273,7 +289,11 @@ async function main() {
         }
         const chosen = screen.planOf(st, central);
         await attempt('บันทึกจุดคัดกรองที่ใช้', async () => {
-          if (state && applyScreen(state, screen.planKey(chosen, p.screen_dep), now) && chosen.codes.length) console.log(`จะส่งย้อนหลังใหม่ด้วยจุดคัดกรอง ${chosen.codes.join(', ')} ช่วงกลางคืน`);
+          // ต่อท้ายเฉพาะค่าที่ไม่ใช่ค่าเริ่มต้น เพื่อให้เฉพาะ รพ. ที่เปลี่ยนแหล่งเวลารับยาส่งย้อนหลังใหม่
+          const key = screen.planKey(chosen, p.screen_dep) + (drugFrom === 'rx_stat' ? '' : `|drug=${drugFrom}`);
+          if (!state || !applyScreen(state, key, now)) return;
+          if (drugFrom !== 'rx_stat') console.log(`เวลารับยาใช้ ${drugFrom}: จะส่งย้อนหลังใหม่ช่วงกลางคืน`);
+          if (chosen.codes.length) console.log(`จะส่งย้อนหลังใหม่ด้วยจุดคัดกรอง ${chosen.codes.join(', ')} ช่วงกลางคืน`);
         });
         return chosen;
       }
@@ -368,7 +388,8 @@ async function checkSchema(conn, queries, q) {
   const have = new Set(cols.map((c) => `${c.table_name || c.TABLE_NAME}.${c.column_name || c.COLUMN_NAME}`));
   const need = {
     ovst_service_time: ['vn', 'doctor', 'ovst_service_time_type_code', 'service_begin_datetime', 'service_end_datetime'],
-    service_time: ['vn', 'service5', 'service12'],
+    service_time: ['vn', 'service5', 'service6', 'service12', 'service16'],
+    rx_stat: ['vn', 'review_start_datetime', 'review_finish_datetime', 'dispense_datetime'],
     ovst: ['vn', 'doctor', 'main_dep', 'vstdate'],
     doctor: ['code', 'licenseno', 'provider_type_code'],
     opd_dep_queue: ['accept_datetime', 'finish_datetime'],
@@ -379,6 +400,9 @@ async function checkSchema(conn, queries, q) {
     ['ovst (visit)', 'SELECT COUNT(*) n FROM ovst WHERE vstdate = :vstdate'],
     ['ovst_service_time DOCTOR', "SELECT COUNT(*) n FROM ovst_service_time st JOIN ovst o ON o.vn = st.vn WHERE o.vstdate = :vstdate AND st.ovst_service_time_type_code = 'DOCTOR'"],
     ['service_time มี service5+service12', "SELECT COUNT(*) n FROM service_time s JOIN ovst o ON o.vn = s.vn WHERE o.vstdate = :vstdate AND s.service5 > '00:00:00' AND s.service12 >= s.service5"],
+    ['รับยา: rx_stat เวลาครบ', 'SELECT COUNT(DISTINCT r.vn) n FROM rx_stat r JOIN ovst o ON o.vn = r.vn WHERE o.vstdate = :vstdate AND r.dispense_datetime >= COALESCE(r.review_start_datetime, r.review_finish_datetime)'],
+    ['รับยา: service_time มี service6', "SELECT COUNT(*) n FROM service_time s JOIN ovst o ON o.vn = s.vn WHERE o.vstdate = :vstdate AND s.service6 > '00:00:00'"],
+    ['รับยา: service_time มี service6+service16', "SELECT COUNT(*) n FROM service_time s JOIN ovst o ON o.vn = s.vn WHERE o.vstdate = :vstdate AND s.service6 > '00:00:00' AND s.service16 >= s.service6"],
     ['ovst.doctor ไม่ว่าง', "SELECT COUNT(*) n FROM ovst WHERE vstdate = :vstdate AND doctor IS NOT NULL AND doctor <> ''"],
     ['แพทย์ใน doctor ที่ provider_type_code = 01', "SELECT COUNT(*) n FROM doctor WHERE provider_type_code = '01'"],
   ];

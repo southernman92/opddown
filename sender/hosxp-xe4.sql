@@ -103,7 +103,7 @@ JOIN ovst o ON o.vn = c.vn
 WHERE o.vstdate = :vstdate
 
 UNION ALL
--- รับยา (DRUG) : rx_stat ตรวจสอบใบสั่งยา -> จ่ายยา
+-- รับยา (DRUG) : rx_stat ตรวจสอบใบสั่งยา -> จ่ายยา  (รพ. ที่ไม่ใช้ rx_stat ดู query stamps_drug_service_time)
 SELECT r.vn, 'DRUG', 'AREA', 'RX-OPD', NULL,
        COALESCE(r.review_start_datetime, r.review_finish_datetime),
        r.dispense_datetime
@@ -159,6 +159,18 @@ LEFT JOIN doctor d ON d.code = o.doctor
 WHERE o.vstdate = :vstdate
   AND (s.service5 > '00:00:00' OR s.service12 > '00:00:00');
 
+-- name: stamps_drug_service_time
+-- รับยา (DRUG) จาก service_time ใช้แทน rx_stat เฉพาะ รพ. ที่ตั้ง HOSXP_DRUG_SOURCE=service_time
+-- service6 = ห้องยารับใบสั่งยา, service16 = จ่ายยาเสร็จ : ยืนยันความหมายแล้วเฉพาะ รพ.ตรัง รพ. อื่นต้องให้ห้องยายืนยันก่อนเปิดใช้
+-- มีเวลาไม่ครบคู่: ไม่ส่งเป็นเวลา ไม่ประมาณค่าแทน แต่รายงานใน data_quality
+SELECT o.vn, 'DRUG' AS stage_code, 'AREA' AS reference_type, 'RX-OPD' AS reference_code, NULL AS clinic_code,
+       CASE WHEN s.service6 > '00:00:00' THEN CONCAT(o.vstdate, ' ', s.service6) END AS time_start,
+       CASE WHEN s.service16 > '00:00:00' THEN CONCAT(o.vstdate, ' ', s.service16) END AS time_end
+FROM service_time s
+JOIN ovst o ON o.vn = s.vn
+WHERE o.vstdate = :vstdate
+  AND (s.service6 > '00:00:00' OR s.service16 > '00:00:00');
+
 -- name: check_doctors_service_time
 -- ใช้กับ --check-doctors : แพทย์จาก ovst.doctor ของ visit ที่มีเวลาใน service_time
 SELECT COALESCE(NULLIF(d.provider_type_code, ''), '(ว่าง)') AS provider_type_code,
@@ -179,7 +191,8 @@ SELECT c.table_name, c.column_name
 FROM information_schema.columns c
 WHERE c.table_schema = DATABASE()
   AND ((c.table_name = 'ovst_service_time' AND c.column_name IN ('vn', 'doctor', 'ovst_service_time_type_code', 'service_begin_datetime', 'service_end_datetime'))
-    OR (c.table_name = 'service_time' AND c.column_name IN ('vn', 'service5', 'service12'))
+    OR (c.table_name = 'service_time' AND c.column_name IN ('vn', 'service5', 'service6', 'service12', 'service16'))
+    OR (c.table_name = 'rx_stat' AND c.column_name IN ('vn', 'review_start_datetime', 'review_finish_datetime', 'dispense_datetime'))
     OR (c.table_name = 'ovst' AND c.column_name IN ('vn', 'doctor', 'main_dep', 'vstdate'))
     OR (c.table_name = 'doctor' AND c.column_name IN ('code', 'licenseno', 'provider_type_code'))
     OR (c.table_name = 'opd_dep_queue' AND c.column_name IN ('accept_datetime', 'finish_datetime')))

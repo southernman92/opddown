@@ -28,7 +28,7 @@ const STAGES = {
   LAB: { name: 'Lab', where: 'lab_head: order_date/time → report_date/time' },
   XRAY: { name: 'X-ray', where: 'xray_report: request_date/time → accept_date/time' },
   CONS: { name: 'Consult', where: 'doctor_consult: consult_date/time → reply_date/time' },
-  DRUG: { name: 'รับยา', where: 'rx_stat: review_start_datetime → dispense_datetime' },
+  DRUG: { name: 'รับยา', where: 'rx_stat: review_start_datetime → dispense_datetime หรือ service_time: service6 → service16 (ตามแหล่งที่ รพ. ตั้งไว้)' },
   CASH: { name: 'ชำระเงิน', where: 'rcpt_print: bill_date, bill_time' },
 };
 const OPTIONAL = ['LAB', 'XRAY', 'CONS', 'DRUG', 'CASH'];
@@ -92,7 +92,7 @@ function findIssues(v, stamps) {
   return out.filter((c) => CATALOG[c]);
 }
 
-const newAcc = () => ({ visits: 0, kpi: 0, complete: 0, fix: 0, check_only: 0, reported: 0, scr: 0, pe: 0, pe_need: 0, dr: 0, dx: 0, drug: 0, groups: {}, issues: {} });
+const newAcc = () => ({ visits: 0, kpi: 0, complete: 0, fix: 0, check_only: 0, reported: 0, scr: 0, pe: 0, pe_need: 0, dr: 0, dx: 0, drug: 0, drug_bad: 0, groups: {}, issues: {} });
 
 function add(a, v) {
   a.visits += 1;
@@ -106,6 +106,7 @@ function add(a, v) {
     if (v.has_dr) a.dr += 1;
     if (v.dx_total) a.dx += 1;
     if (v.has_drug) a.drug += 1;
+    else if (v.issues.some((c) => c.startsWith('DRUG_'))) a.drug_bad += 1;
     if (v.data_quality) a.reported += 1;
   }
   const fix = v.issues.some((c) => CATALOG[c].level === 'fix');
@@ -125,8 +126,28 @@ const shape = (a) => ({
   groups: a.groups,
 });
 
+const LOW_DRUG = 80; // % visit ห้องยาที่เวลาครบ ต่ำกว่านี้ให้เตือนว่าค่าเฉลี่ยมาจากผู้ป่วยบางส่วน
+
+/**
+ * เวลารับยา: ไม่มีเลย / มีรายการแต่ไม่ครบเลย / ครบบางส่วน
+ * @param sources จำนวน visit ราย field ที่ตัวส่งนับจาก HOSxP { from, to, other: [{ source, visits }] } หรือ null
+ */
+function drugHint(a, saved, sources) {
+  const n = (x) => x.toLocaleString('en-US');
+  const all = a.drug + a.drug_bad;
+  if (a.drug_bad && !a.drug) return `ห้องยามีรายการ ${n(all)} visit แต่ไม่มี visit ใดที่เวลารับยาครบ: ตรวจการบันทึกรับใบสั่งยาและจ่ายยาเสร็จที่ห้องยา`;
+  if (all >= MIN_BASE && pct(a.drug, all) < LOW_DRUG) return `เวลารับยาครบ ${n(a.drug)} จาก ${n(all)} visit ที่ห้องยามีรายการ (${pct(a.drug, all)}%): ค่าเฉลี่ยเวลารับยามาจากผู้ป่วยบางส่วน และ visit ที่ไม่ครบมีเวลารวมสิ้นสุดที่ขั้นตอนก่อนหน้า ให้ห้องยาบันทึกจ่ายยาเสร็จทุกราย`;
+  if (all || saved < 200) return null;
+  const known = sources ? sources.other.filter((o) => o.source.startsWith('service_time.')) : [];
+  const count = (f) => (known.find((o) => o.source === `service_time.${f}`) || { visits: 0 }).visits;
+  const start = 'ไม่มีเวลารับยาเลย: ';
+  if (known.length && !count('service6') && !count('service16')) return `${start}ไม่พบทั้งใน rx_stat และ service_time (service6, service16) ให้ตรวจว่าห้องยาบันทึกรับใบสั่งยาและจ่ายยาเสร็จใน HOSxP หรือไม่`;
+  const found = known.length ? ` ตัวส่งพบ service6 ${n(count('service6'))} visit และ service16 ${n(count('service16'))} visit (${sources.from} ถึง ${sources.to})` : '';
+  return `${start}ถ้าห้องยาไม่ได้ใช้ rx_stat ให้ตรวจตาราง service_time ช่อง service6 (ห้องยารับใบสั่งยา) และ service16 (จ่ายยาเสร็จ)${found} ถ้าห้องยายืนยันว่าความหมายตรงกัน ให้ตั้ง HOSXP_DRUG_SOURCE=service_time ใน sender/.env`;
+}
+
 /** สิ่งที่ขาดทั้ง รพ. มักเป็นการตั้งค่าหรือรุ่นของ HIS ไม่ใช่เจ้าหน้าที่ไม่บันทึก จึงให้ตรวจก่อนไล่แก้ราย visit */
-function hints(a) {
+function hints(a, sources = null) {
   const out = [];
   const saved = a.visits - (a.rejected || 0);
   if (saved < MIN_BASE) return out;
@@ -134,7 +155,8 @@ function hints(a) {
   if (a.pe_need >= MIN_BASE && a.pe / a.pe_need < 0.05) out.push('แทบไม่มีเวลาพบแพทย์ทั้ง รพ.: ตรวจตารางที่ใช้ด้วย node sender/send.js --check-schema');
   if (a.pe >= MIN_BASE && !a.dr) out.push('มีเวลาพบแพทย์แต่จำนวนแพทย์เป็น 0: ไม่มีผู้ตรวจที่ provider_type_code = 01 ตรวจด้วย node sender/send.js --check-doctors');
   if (a.dx / saved < 0.2) out.push('แทบไม่มีรหัสวินิจฉัยทั้ง รพ.: ถ้าตัวส่งอ่านจากฐานสำรอง ให้ตรวจว่าซิงก์ตาราง ovstdiag ครบหรือไม่');
-  if (saved >= 200 && !a.drug) out.push('ไม่มีเวลารับยาเลย: ตรวจว่าห้องยาใช้ระบบที่บันทึก rx_stat หรือไม่');
+  const drug = drugHint(a, saved, sources);
+  if (drug) out.push(drug);
   if (a.reported < saved * 0.95) out.push(a.reported ? `ข้อมูล ${saved - a.reported} visit ส่งมาจากตัวส่งรุ่นเดิม จึงยังแยกสาเหตุไม่ได้` : 'ข้อมูลช่วงนี้ส่งจากตัวส่งรุ่นเดิม จึงยังแยกสาเหตุไม่ได้ว่าไม่ได้บันทึกหรือบันทึกไม่ครบ');
   return out;
 }
@@ -231,6 +253,8 @@ function makeQuality(db, opts = {}) {
       if (!v.rejected) put(clinic, `${v.hospcode}|${v.clinic_code}`, v);
     });
     const hospitals = db.prepare('SELECT hospcode, hospname FROM hospital WHERE isactive = 1 ORDER BY hospcode').all().filter((h) => !f.hospcode || h.hospcode === f.hospcode);
+    const report = db.prepare('SELECT report FROM screen_report WHERE hospcode = ?');
+    const sources = (h) => { const r = report.get(h); return r ? JSON.parse(r.report) : null; };
     const result = {
       filter: { date_from: f.date_from, date_to: f.date_to, hospcode: f.hospcode, max_days: MAX_DAYS },
       catalog: CATALOG,
@@ -239,7 +263,7 @@ function makeQuality(db, opts = {}) {
         .sort((a, b) => (a.level === b.level ? b.visits - a.visits : a.level === 'fix' ? -1 : 1)),
       by_hospital: hospitals.map((h) => {
         const a = hosp.get(h.hospcode) || newAcc();
-        return { ...h, ...shape(a), hints: hints(a) };
+        return { ...h, ...shape(a), hints: hints(a, sources(h.hospcode)) };
       }).sort((a, b) => b.fix - a.fix),
       by_clinic: [...clinic.values()].map((a) => ({
         hospcode: a.first.hospcode, hospname: a.first.hospname, clinic_code: a.first.clinic_code, clinic_name: a.first.clinic_name || a.first.clinic_code, ...shape(a),

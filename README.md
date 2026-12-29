@@ -118,7 +118,7 @@ Windows: รัน `C:\opddown\sender\install-tasks.cmd` ครั้งเด�
 | LAB | `lab_head` | order → report |
 | XRAY | `xray_report` | request → accept |
 | CONS | `doctor_consult` | consult → reply |
-| DRUG | `rx_stat` | review_start → dispense |
+| DRUG | `rx_stat` หรือ `service_time` (`HOSXP_DRUG_SOURCE=service_time`) | review_start → dispense หรือ service6 → service16 |
 | CASH | `rcpt_print` | bill_date + bill_time |
 
 > **สำคัญ:** โครงสร้างและการใช้งานตารางของแต่ละโรงพยาบาลอาจต่างกัน ให้ตรวจสอบ SQL ใน `sender/hosxp-xe4.sql`
@@ -196,6 +196,14 @@ npm test
 - สสจ. เลือกรหัสได้ที่ `/admin.html` ตัวส่งรับค่าตอน login (`sender_config.screen_depcode`) มีผลก่อนรหัสที่หาเอง และเติมเฉพาะ visit ที่ยังไม่มีเวลาคัดกรอง
 - จุดคัดกรองที่ใช้เปลี่ยน = ส่งย้อนหลังตั้งแต่ `BACKFILL_FROM` ใหม่เองช่วง 20:00-06:00 (`RESEND` ใน `sender/backfill.js` ใช้สั่งทุก รพ. พร้อมกัน)
 - รายงานมีเฉพาะชื่อแผนกและจำนวน ส่งเฉพาะปลายทางที่มี feature `screen_report` ระบบส่วนกลางไม่ได้รับ
+
+## แหล่งเวลารับยา (DRUG)
+
+- ค่าเริ่มต้น `rx_stat` · รพ. ที่ห้องยาบันทึกใน `service_time` ตั้ง `HOSXP_DRUG_SOURCE=service_time` (service6 รับใบสั่งยา → service16 จ่ายยาเสร็จ)
+- ความหมายของสองช่องนี้ยืนยันแล้วเฉพาะ รพ.ตรัง จึงไม่เปลี่ยนให้ รพ. อื่นเอง หน้าคุณภาพข้อมูลแสดงจำนวนที่ตัวส่งพบเพื่อให้ห้องยายืนยันก่อน
+- เวลาไม่ครบคู่: ไม่ส่งเวลารับยา แต่รายงาน `data_quality` เช่น `{"DRUG":"no_end"}` โปรแกรมส่งที่ รพ. พัฒนาเองใช้รูปแบบเดียวกันได้
+- เปลี่ยนแหล่งแล้วเฉพาะ รพ. นั้นส่งย้อนหลังตั้งแต่ `BACKFILL_FROM` ใหม่เองช่วง 20:00-06:00
+- มีเวลารับยาแล้ว เวลารวมของ visit จะนับถึงจ่ายยาเสร็จ และผล Lab ที่ออกหลังจากนั้นไม่นับ ส่วน visit ที่เวลารับยาไม่ครบคิดเหมือนเดิม
 
 ## จำนวนแพทย์ที่ตรวจรักษาต่อชั่วโมง (provider type 01)
 
