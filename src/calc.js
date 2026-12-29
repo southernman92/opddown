@@ -120,17 +120,16 @@ function computeUsage(visit, stamps = []) {
 
   const stages = {};
   const intervals = [];
-  const labs = [];
+  const byStage = {};
   for (const s of kept) {
     const a = parseTime(s.time_start);
     const b = parseTime(s.time_end);
     if (a === null || b === null || b < a) continue;
-    const mins = (b - a) / 60000;
-    stages[s.stage_code] = round1((stages[s.stage_code] || 0) + mins);
     intervals.push([a, b]);
-    if (s.stage_code === 'LAB') labs.push([a, b]);
+    (byStage[s.stage_code] = byStage[s.stage_code] || []).push([a, b]);
   }
-  if (labs.length) stages.LAB = round1(unionMinutes(labs, -Infinity, Infinity)); // หลายใบซ้อนกันนับช่วงที่ซ้อนครั้งเดียว
+  // ขั้นตอนเดียวกันที่มีหลายรายการซ้อนกัน (เช่น Lab หลายใบ) นับช่วงที่ซ้อนครั้งเดียว
+  for (const [code, list] of Object.entries(byStage)) stages[code] = round1(unionMinutes(list, -Infinity, Infinity));
   const service = Math.min(total, unionMinutes(intervals, start, finished));
   const detail = {
     start_basis: basis,

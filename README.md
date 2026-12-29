@@ -27,7 +27,7 @@ Web application สำหรับลดระยะเวลารอคอย�
   - `time_finished` และใบ Lab ที่ รพ. ส่งเก็บไว้ตามเดิม `minute_usage_detail` เพิ่ม `late_lab` (จำนวนใบที่ไม่นับ) และ `finished` (เวลาสิ้นสุดที่ใช้คำนวณ)
   - เป็นเกณฑ์ของจังหวัด (ยืนยัน 29 ธ.ค. 2569) ไม่ใช่ของส่วนกลาง ตัวส่งยังส่งข้อมูลเดิมทุกใบ
 - `minute_usage_detail` = `{ start_basis, total, service, wait, stages: { SCR, PE, LAB, ... } }`
-  - `stages.LAB` นับช่วงที่หลายใบซ้อนกันครั้งเดียว ส่วน stage อื่นบวกทุกรายการ
+  - `stages` แต่ละขั้นตอนที่มีหลายรายการ (Lab, X-ray, Consult, พบแพทย์ ฯลฯ) นับช่วงที่ซ้อนกันครั้งเดียว
   - `service` = ผลรวมช่วงเวลาของทุก stage (รวมช่วงที่ซ้อนกัน)
   - `wait` = `total − service` คือเวลาที่ผู้ป่วยรอระหว่างจุดบริการ — เป้าหมายหลักในการลดรอคอย
 - `consult` = จำนวน stage `CONS`, `investigation` = จำนวน stage `LAB`, `XRAY`, `PATHO`, `CYTO`

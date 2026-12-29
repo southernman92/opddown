@@ -106,9 +106,9 @@
       <h2>หลักการคำนวณระยะเวลา</h2>
       <ul>
         <li><b>minute_usage</b> = time_finished − เวลาเริ่ม · เวลาเริ่ม = time_regis ยกเว้นผู้ป่วยนัด (service_type 2) ที่มาก่อนเวลานัด จะเริ่มนับที่ time_appointment</li>
-        <li><b>Lab</b>: ผล Lab ที่ออกหลังรับยาหรือชำระเงินครั้งสุดท้าย (เช่น outlab) ไม่นับเป็นเวลา Lab และไม่ยืดเวลารวม แม้ time_finished ที่ส่งมาจะเป็นเวลาของผล Lab นั้น · visit ที่ไม่มีทั้งเวลารับยาและชำระเงินยังนับตามเดิม · หลายใบที่ซ้อนกันนับช่วงที่ซ้อนครั้งเดียว · ส่งข้อมูลแบบเดิมได้ ไม่ต้องตัดใบ Lab ออก</li>
+        <li><b>Lab</b>: ผล Lab ที่ออกหลังรับยาหรือชำระเงินครั้งสุดท้าย (เช่น outlab) ไม่นับเป็นเวลา Lab และไม่ยืดเวลารวม แม้ time_finished ที่ส่งมาจะเป็นเวลาของผล Lab นั้น · visit ที่ไม่มีทั้งเวลารับยาและชำระเงินยังนับตามเดิม · ส่งข้อมูลแบบเดิมได้ ไม่ต้องตัดใบ Lab ออก</li>
         <li><b>ER</b> (clinic_type E): หน้า "ห้องฉุกเฉิน" เริ่มนับที่ time_arrival (เวลาเข้าห้องฉุกเฉิน) ถ้าไม่ส่งจะใช้ time_regis · triage_level ที่ไม่ได้บันทึกให้ส่ง N</li>
-        <li><b>minute_usage_detail</b> = เวลารวมแยก stage, เวลารับบริการจริง (union ของช่วงเวลาทุก stage) และเวลารอคอยระหว่างขั้นตอน</li>
+        <li><b>minute_usage_detail</b> = เวลารวมแยก stage (stage เดียวกันหลายรายการ นับช่วงที่ซ้อนกันครั้งเดียว), เวลารับบริการจริง (union ของช่วงเวลาทุก stage) และเวลารอคอยระหว่างขั้นตอน</li>
         <li><b>consult</b> = จำนวน stage CONS · <b>investigation</b> = จำนวน stage LAB, XRAY, PATHO, CYTO</li>
         <li>ตัวชี้วัด OPD 120 นาทีใน Dashboard ไม่นับ ER (clinic_type E) และ Telemedicine (service_type 5) โดยค่าเริ่มต้น</li>
         <li><b>data_quality</b> (ไม่บังคับ, เฉพาะระบบจังหวัด): บอกขั้นตอนที่มีบันทึกแต่เวลาใช้ไม่ได้ เช่น <code>{"SCR":"no_end","LAB":"no_end"}</code> ค่าได้ <code>no_start</code> <code>no_end</code> <code>reversed</code> และ <code>"DX":"no_type"</code> · ส่ง <code>{}</code> = ตรวจแล้วไม่พบ ใช้ในหน้า "คุณภาพข้อมูล"</li>

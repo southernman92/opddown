@@ -113,8 +113,11 @@ test('ขั้นตอนอื่นหลังรับยายังน�
   assert.strictEqual(computeUsage(V('11:45'), [...CARE, lab]).minute_usage, 195);
 });
 
-test('Lab หลายใบที่ซ้อนกันนับครั้งเดียว ส่วน stage อื่นบวกเหมือนเดิม', () => {
+test('ขั้นตอนเดียวกันที่ซ้อนกันนับครั้งเดียว ที่ไม่ซ้อนบวกกัน และต่างขั้นตอนไม่หักกัน', () => {
   const stages = (list) => computeUsage(V('12:00'), list).minute_usage_detail.stages;
   assert.strictEqual(stages([T('LAB', '09:00', '10:00'), T('LAB', '09:30', '10:30'), T('LAB', '11:00', '11:10')]).LAB, 100);
-  assert.strictEqual(stages([T('XRAY', '09:00', '10:00'), T('XRAY', '09:30', '10:30')]).XRAY, 120);
+  for (const code of ['XRAY', 'CONS', 'PE']) assert.strictEqual(stages([T(code, '09:00', '10:00'), T(code, '09:30', '10:30'), T(code, '11:00', '11:10')])[code], 100);
+  assert.deepStrictEqual(stages([T('LAB', '09:00', '10:00'), T('XRAY', '09:30', '10:30')]), { LAB: 60, XRAY: 60 });
+  // ผลออกหลังรับยา: ไม่นับเฉพาะ Lab
+  assert.strictEqual(computeUsage(V('15:00'), [...CARE, T('XRAY', '09:00', '15:00')]).minute_usage, 390);
 });
