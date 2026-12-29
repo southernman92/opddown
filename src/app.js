@@ -8,6 +8,7 @@ const { makeDashboard } = require('./dashboard');
 const { makeFiscal, HOSP_TYPES } = require('./fiscal');
 const { makeEr } = require('./er');
 const { makeQuality } = require('./quality');
+const { makeDoctors } = require('./doctors');
 const ref = require('./reference');
 const { gitVersion } = require('./version');
 
@@ -23,6 +24,7 @@ function createApp(opts = {}) {
   const dash = makeDashboard(db);
   const er = makeEr(db, { today: opts.today });
   const quality = makeQuality(db, { today: opts.today });
+  const doctors = makeDoctors(db, { today: opts.today, holidaysExtra: opts.holidaysExtra });
 
   const app = express();
   app.set('trust proxy', process.env.TRUST_PROXY || 'loopback');
@@ -176,6 +178,7 @@ function createApp(opts = {}) {
   api.get('/dashboard/summary', dashGuard, (req, res) => res.json({ status: 200, result: dash.summary(req.query, visitViewer(req)) }));
   api.get('/dashboard/fiscal', dashGuard, (req, res) => res.json({ status: 200, result: fiscal.overview(req.query) }));
   api.get('/dashboard/er', dashGuard, (req, res) => res.json({ status: 200, result: er.overview(req.query) }));
+  api.get('/dashboard/doctors', dashGuard, (req, res) => res.json({ status: 200, result: doctors.report(req.query) }));
   // คุณภาพข้อมูล: ยอดรวมเปิดเท่ากับ Dashboard ส่วนรายการราย visit ต้องเข้าสู่ระบบเสมอ และ รพ. เห็นเฉพาะของตนเอง
   const viewer = requireToken();
   const ownHospital = (req) => (req.auth && req.auth.role !== 'admin' ? { ...req.query, hospcode: req.auth.hospcode } : req.query);

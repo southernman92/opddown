@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>แพทย์ตรวจรายชั่วโมง | จังหวัดตรัง</title>
+  <link rel="icon" type="image/png" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="banner" href="/" style="background-image:url('/img/banner-blur.webp')">
+      <img src="/img/banner.webp" srcset="/img/banner-1086.webp 1086w, /img/banner.webp 2172w" sizes="(max-width: 1100px) 100vw, 1100px"
+        width="2172" height="724" alt="ระบบติดตามระยะเวลารอคอยผู้ป่วยนอก (OPD Service Time) โรงพยาบาลสังกัดกระทรวงสาธารณสุข จังหวัดตรัง เป้าหมาย OPD ไม่เกิน 120 นาที" fetchpriority="high">
+    </a>
+    <div class="navbar">
+      <div class="titles">
+        <h1>จำนวนแพทย์ตรวจรายชั่วโมง</h1>
+        <div class="sub">จังหวัดตรัง · ราย รพ. รายวัน แยกในเวลาและนอกเวลาราชการ</div>
+      </div>
+      <nav>
+      <a href="/">Dashboard</a>
+      <a href="/fiscal.html">ภาพรวมปีงบ</a>
+      <a href="/er.html">ห้องฉุกเฉิน</a>
+      <a href="/doctors.html" class="active">แพทย์รายชั่วโมง</a>
+      <a href="/quality.html">คุณภาพข้อมูล</a>
+      <a href="/admin.html">จัดการโรงพยาบาล</a>
+      <a href="/api-docs.html">คู่มือ API</a>
+    </nav>
+    </div>
+  </header>
+
+  <main>
+    <form class="filters" id="filters">
+      <label>เดือน <select name="month"></select></label>
+      <label>โรงพยาบาล
+        <select name="hospcode"><option value="">ทุกโรงพยาบาล</option></select>
+      </label>
+      <label>ห้องตรวจ
+        <select name="scope">
+          <option value="all">ทุกห้องตรวจ (รวม ER)</option>
+          <option value="opd">ไม่รวม ER</option>
+          <option value="er">เฉพาะ ER</option>
+        </select>
+      </label>
+      <button type="submit">แสดงผล</button>
+      <button type="button" class="ghost" id="btnCsv" disabled>ดาวน์โหลด CSV</button>
+      <button type="button" class="ghost" id="btnPrint">พิมพ์</button>
+    </form>
+
+    <div id="loginNotice" class="notice" hidden>Dashboard นี้ต้องเข้าสู่ระบบ — กรุณาเข้าสู่ระบบที่หน้า <a href="/admin.html">จัดการโรงพยาบาล</a></div>
+    <div id="notes"></div>
+
+    <section class="card gap">
+      <h2>สรุปรายโรงพยาบาล <span class="fy" id="monthName"></span></h2>
+      <p class="desc">ในเวลาราชการ = จันทร์–ศุกร์ 08:30–16:30 ที่ไม่ใช่วันหยุดราชการ นอกนั้นเป็นนอกเวลา · ค่าเฉลี่ยไม่รวมวันนี้ · คลิกแถวเพื่อไปที่ตารางรายวัน</p>
+      <div class="table-wrap"><table id="tbSummary"></table></div>
+    </section>
+
+    <section class="card gap" id="remarkCard" hidden>
+      <h2>หมายเหตุ: โรงพยาบาลที่ไม่พบจำนวนแพทย์ และวิธีแก้ไข</h2>
+      <p class="desc">สาเหตุมาจากข้อมูลที่เซิร์ฟเวอร์ สสจ. ได้รับ · คำสั่งรันที่เครื่องตัวส่งของ รพ. ในโฟลเดอร์หลัก (Windows: C:\opddown, Linux: /opt/opddown)</p>
+      <div id="remarks"></div>
+    </section>
+
+    <div id="tables"></div>
+
+    <details class="card method">
+      <summary>วิธีนับ</summary>
+      <ul>
+        <li>แพทย์ = ผู้ตรวจที่ HOSxP กำหนด provider_type_code เป็น 01 นับจากเวลาพบแพทย์ที่ รพ. ส่งมา ใช้วิธีเดียวกับกราฟรายชั่วโมงบน Dashboard</li>
+        <li>แพทย์ 1 คนนับ 1 ในทุกช่วงที่เวลาตรวจคาบเกี่ยว แพทย์คนเดียวจึงอยู่ได้หลายช่วง ห้ามบวกตัวเลขข้ามช่วงเป็นจำนวนคน ให้ใช้ช่อง "ไม่ซ้ำคน"</li>
+        <li>ชั่วโมง 08 และ 16 แบ่งช่วงละ 30 นาที เพราะเวลาราชการเริ่ม 08:30 และสิ้นสุด 16:30</li>
+        <li>แพทย์ที่ตรวจทั้งในเวลาและนอกเวลาในวันเดียวกัน นับทั้งสองฝั่ง ผลรวมสองฝั่งจึงอาจมากกว่าจำนวนแพทย์ทั้งวัน</li>
+        <li>"เฉลี่ยต่อชั่วโมง" = จำนวนแพทย์เฉลี่ยตลอด 8 ชั่วโมงราชการ ของวันทำการที่มีข้อมูล รวมช่วงพักกลางวัน</li>
+        <li>วันที่แสดงคือวันที่เริ่มตรวจจริง การตรวจที่ข้ามเที่ยงคืนนับถึง 23:59 ของวันนั้น</li>
+        <li>นับเฉพาะแพทย์ที่มีเวลาตรวจในระบบ ไม่ใช่ตารางเวร ถ้าสัดส่วน visit ที่มีเวลาพบแพทย์ต่ำ จำนวนแพทย์อาจน้อยกว่าจริง</li>
+      </ul>
+    </details>
+  </main>
+
+  <footer>ข้อมูลส่งจากระบบ HIS ของโรงพยาบาลผ่าน API มาตรฐาน MOPH HIS Connect (Service Time) · อ้างอิงแนวทางกองบริหารการสาธารณสุข 22 ธ.ค. 2569 (MOPH HIS Connect v3.11.5) · โครงสร้างข้อมูลและ API ตามเอกสารการพัฒนาลดรอคอย 15 ธ.ค. 2569</footer>
+
+  <script src="/common.js"></script>
+  <script src="/doctors.js"></script>
+</body>
+</html>
