@@ -33,7 +33,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { parseSqlFile, buildPayload, chunkBySize, mergeFallbackPe, backfillDates } = require('./build');
 const { loadEnv, api, postJson, describeError } = require('./common');
-const { openState, pendingDays, allowance, runBackfill, runRefresh, updateDue } = require('./backfill');
+const { openState, pendingDays, allowance, runBackfill, runRefresh, releaseOwnLock, updateDue } = require('./backfill');
 const { gitVersion } = require('../src/version');
 
 function parseArgs(argv) {
@@ -68,8 +68,27 @@ function dates({ date, days, fy, from, to }) {
 
 const bearer = (token) => ({ Authorization: `Bearer ${token}` });
 
+const startedAt = Date.now();
 let checkUpdate = false;
 let sendCancer = false;
+
+/**
+ * จบรอบที่ค้างเอง (ฐานข้อมูลหรือเครือข่ายไม่ตอบ) บน Windows รอบที่ค้างจะเปิด send.log ไว้ ทำให้รอบถัดไปเริ่มไม่ได้เลย
+ * นับเวลาใหม่ทุกครั้งที่คำสั่งฐานข้อมูลหรือการส่งตอบกลับ
+ */
+const STALL = (Number(process.env.SEND_STALL_MIN) || 15) * 60000;
+let lastBeat = Date.now();
+const beat = (v) => {
+  lastBeat = Date.now();
+  return v;
+};
+const watchdog = setInterval(() => {
+  if (Date.now() - lastBeat < STALL) return;
+  console.error(`${new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16).replace('T', ' ')} หยุดรอบนี้: ฐานข้อมูลหรือปลายทางไม่ตอบเกิน ${STALL / 60000} นาที รอบถัดไปจะลองใหม่`);
+  releaseOwnLock();
+  autoUpdate();
+  process.exit(1);
+}, Math.min(STALL, 30000));
 
 async function main() {
   if (process.argv.includes('--version')) return console.log(gitVersion());
@@ -107,6 +126,11 @@ async function main() {
     dateStrings: true,
     charset: 'utf8mb4',
   });
+
+  for (const fn of ['query', 'execute']) {
+    const run = conn[fn].bind(conn);
+    conn[fn] = async (...a) => beat(await run(...a));
+  }
 
   try {
     const hospcode = env.HOSPCODE || String((await conn.query(queries.hospcode))[0][0].hospcode);
@@ -188,7 +212,7 @@ async function main() {
         let ok = 0;
         let fail = 0;
         for (const chunk of chunkBySize(data)) {
-          const r = await postJson(`${apiUrl}/service-time/save-service-time`, bearer(token), { data: chunk });
+          const r = await postJson(`${apiUrl}/service-time/save-service-time`, bearer(token), { data: chunk }).then(beat);
           for (const row of r.result.rows) {
             if (row.status === 200) ok++;
             else {
@@ -249,13 +273,13 @@ async function main() {
 
 /** ข้อมูลมะเร็ง: เฉพาะ รพ. ที่ตั้ง CANCER_API_URL  แยก process เพื่อไม่ให้กระทบการส่ง OPD */
 function runCancer() {
-  if (sendCancer) spawnSync(process.execPath, [path.join(__dirname, 'cancer.js'), '--auto'], { stdio: 'inherit' });
+  if (sendCancer) spawnSync(process.execPath, [path.join(__dirname, 'cancer.js'), '--auto'], { stdio: 'inherit', timeout: 2 * 3600000 });
 }
 
 /** ตรวจอัปเดตแม้รอบนี้ส่งไม่สำเร็จ เพราะเวอร์ชันใหม่อาจเป็นตัวแก้ปัญหา */
 function autoUpdate() {
   try {
-    if (checkUpdate && updateDue(Date.now())) spawnSync(process.execPath, [path.join(__dirname, 'update.js'), '--no-backfill'], { stdio: 'inherit' });
+    if (checkUpdate && updateDue(startedAt)) spawnSync(process.execPath, [path.join(__dirname, 'update.js'), '--no-backfill'], { stdio: 'inherit' });
   } catch (e) {
     console.warn(`ตรวจอัปเดตไม่ได้: ${e.message}`);
   }
@@ -318,6 +342,7 @@ main()
     process.exitCode = 1;
   })
   .then(() => {
+    clearInterval(watchdog);
     runCancer();
     autoUpdate();
     process.exit();

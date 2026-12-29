@@ -175,7 +175,10 @@ try {
   const state = at('sender', '.state');
   fs.mkdirSync(state, { recursive: true });
   const busy = ageMs(path.join(state, 'backfill.lock'));
-  if (busy !== null && busy < 1800000) log('กำลังส่งข้อมูลย้อนหลังอยู่ จะอัปเดตรอบถัดไป');
+  if (busy !== null && busy < 1800000) {
+    log('กำลังส่งข้อมูลย้อนหลังอยู่ จะอัปเดตเมื่อรอบนั้นส่งเสร็จ');
+    fs.rmSync(path.join(state, 'update-check'), { force: true }); // ให้ send.js รอบนั้นเรียกอัปเดตต่อเองตอนจบ
+  }
   else {
     fs.writeFileSync(path.join(state, 'update-check'), '');
     update();

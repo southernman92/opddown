@@ -230,3 +230,31 @@ test('เครื่อง รพ. รุ่นปัจจุบันได�
   fs.writeFileSync(h.p('sender/.env'), h.read('sender/.env').replace('/api/his', '/api/hi'));
   assert.match((await run(process.execPath, [h.p('sender', 'send.js')])).out, /ตรวจ API_URL ใน sender\/\.env/);
 });
+
+test('ฐานข้อมูลไม่ตอบ: รอบที่ค้างจบเองและปลดล็อก รอบถัดไปจึงส่งต่อได้', () => {
+  const h = setup();
+  const mod = h.p('node_modules/mysql2/promise.js');
+  fs.writeFileSync(mod, "exports.createConnection = async () => ({ end: async () => {}, query: async () => [[]], execute: () => new Promise(() => {}) });");
+  const http = h.p('fetch.js');
+  fs.writeFileSync(http, "global.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ token: 't' }) });");
+  fs.writeFileSync(h.p('sender/.env'), 'API_URL=http://x/api/his\nHOSPCODE=10001\nAUTO_UPDATE=0\n');
+  const r = sh(h.hosp, process.execPath, ['-r', http, h.p('sender/send.js'), '--backfill'], { SEND_STALL_MIN: '0.01' });
+  assert.strictEqual(r.code, 1, r.out);
+  assert.match(r.out, /หยุดรอบนี้: ฐานข้อมูลหรือปลายทางไม่ตอบ/);
+  assert.ok(!fs.existsSync(h.p('sender/.state/backfill.lock')));
+});
+
+test('อัปเดต 02:30 ที่ถูกข้ามขณะส่งย้อนหลัง จะทำต่อเมื่อรอบนั้นจบ แม้จบหลัง 06:00', () => {
+  const h = setup();
+  h.release();
+  const lock = h.p('sender/.state/backfill.lock');
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  fs.writeFileSync(h.p('sender/.state/update-check'), '');
+  fs.writeFileSync(lock, '1');
+  assert.match(h.run().out, /จะอัปเดตเมื่อรอบนั้นส่งเสร็จ/);
+  const { updateDue } = require('../sender/backfill');
+  assert.strictEqual(updateDue(Date.parse('2026-12-29T01:00:00+07:00'), path.dirname(lock)), true); // เวลาเริ่มรอบ
+  fs.rmSync(lock);
+  assert.strictEqual(h.run().code, 0);
+  h.synced();
+});
