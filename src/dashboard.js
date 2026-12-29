@@ -1,6 +1,6 @@
 'use strict';
 const ref = require('./reference');
-const { normalizeDate, parseTime, isComplete } = require('./calc');
+const { normalizeDate, parseTime, isComplete, isKpiVisit } = require('./calc');
 
 const stageName = Object.fromEntries(ref.staging.map((s) => [s.stage_code, s.stage_name]));
 const triageName = Object.fromEntries(ref.triage.map((s) => [s.triage_code, `${s.triage_code} ${s.color}`]));
@@ -34,6 +34,25 @@ function stats(list, target) {
     within_target: within,
     pct_within: n ? r1((within * 100) / n) : null,
   };
+}
+
+/**
+ * จำนวน visit ที่มีเวลาคัดกรอง/พบแพทย์ และเหตุที่ รพ. ไม่มีค่าเฉลี่ย (no_avg = null เมื่อมีค่าเฉลี่ย)
+ * never_sent | no_visits | no_scr | no_pe | no_scr_pe | not_both (มีทั้งสองอย่างแต่ไม่อยู่ใน visit เดียวกัน หรือเกิน 24 ชม.) | no_stage (มีเฉพาะ ER/Telemedicine)
+ */
+function coverage(list, measured, everSent) {
+  const kpi = list.filter(isKpiVisit);
+  const has = (code) => kpi.filter((v) => v.detail && v.detail.stages && code in v.detail.stages).length;
+  const with_scr = has('SCR');
+  const with_pe = has('PE');
+  let no_avg = null;
+  if (!list.length) no_avg = everSent() ? 'no_visits' : 'never_sent';
+  else if (!measured) {
+    if (!kpi.length) no_avg = 'no_stage';
+    else if (!with_scr) no_avg = with_pe ? 'no_scr' : 'no_scr_pe';
+    else no_avg = with_pe ? 'not_both' : 'no_pe';
+  }
+  return { with_scr, with_pe, measured_days: new Set(list.filter((v) => v.counted).map((v) => v.visit_date)).size, no_avg };
 }
 
 function groupBy(list, keyFn) {
@@ -109,12 +128,17 @@ function makeDashboard(db) {
     const byHospMap = groupBy(visits, (v) => v.hospcode);
     const by_hospital = [];
     const seen = new Set();
+    const anyVisit = db.prepare('SELECT 1 FROM opd_visit WHERE hospcode = ? LIMIT 1');
+    const hospStats = (code, list) => {
+      const s = stats(list, target);
+      return { ...s, ...coverage(list, s.measured, () => Boolean(anyVisit.get(code))) };
+    };
     for (const h of hospitals) {
       if (q.hospcode && h.hospcode !== q.hospcode) continue;
       seen.add(h.hospcode);
-      by_hospital.push({ hospcode: h.hospcode, hospname: h.hospname, ...stats(byHospMap.get(h.hospcode) || [], target) });
+      by_hospital.push({ hospcode: h.hospcode, hospname: h.hospname, ...hospStats(h.hospcode, byHospMap.get(h.hospcode) || []) });
     }
-    for (const [k, list] of byHospMap) if (!seen.has(k)) by_hospital.push({ hospcode: k, hospname: list[0].hospname || k, ...stats(list, target) });
+    for (const [k, list] of byHospMap) if (!seen.has(k)) by_hospital.push({ hospcode: k, hospname: list[0].hospname || k, ...hospStats(k, list) });
 
     // stage: เวลาเฉลี่ยต่อ visit ที่มี stage นั้น
     const stageAcc = {};

@@ -197,6 +197,31 @@ test('dashboard คิดเวลาเฉพาะ visit ที่ข้อม
   const all = await get('&complete_only=0');
   assert.deepStrictEqual([all.overall.visits, all.overall.measured, all.overall.avg, all.overall.pct_within], [3, 3, 60, 66.7]);
   assert.strictEqual((await get('&kpi_only=0')).overall.measured, 2);
+  const h = s.by_hospital.find((x) => x.hospcode === '10736');
+  assert.deepStrictEqual([h.with_scr, h.with_pe, h.measured_days, h.no_avg], [1, 2, 1, null]);
+});
+
+test('dashboard บอกเหตุผลที่ รพ. ไม่มีค่าเฉลี่ย', async () => {
+  const token = await getToken();
+  const why = async (d, stampsList, over = {}, q = '') => {
+    const data = stampsList.map((codes, i) => visit({
+      vn: `W${d.slice(8)}${i}`, visit_date: d, time_regis: `${d} 08:00:00`, time_finished: `${d} 09:00:00`, diagnosis_opd: [], ...over,
+      opd_visit_timestamp: codes.map((stage_code) => ({ stage_code, time_start: `${d} 08:10:00`, time_end: `${d} 09:00:00` })),
+    }));
+    if (data.length) {
+      const r = await call('/api/his/service-time/save-service-time', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ data }) });
+      assert.ok(r.body.result.rows.every((x) => x.status === 200));
+    }
+    const s = (await call(`/api/dashboard/summary?date_from=${d}&date_to=${d}${q}`)).body.result;
+    return s.by_hospital.find((x) => x.hospcode === '10736').no_avg;
+  };
+  assert.strictEqual(await why('2026-11-01', [['PE'], []]), 'no_scr');
+  assert.strictEqual(await why('2026-11-01', [], {}, '&complete_only=0'), null);
+  assert.strictEqual(await why('2026-11-02', [['SCR']]), 'no_pe');
+  assert.strictEqual(await why('2026-11-03', [[]]), 'no_scr_pe');
+  assert.strictEqual(await why('2026-11-04', [['SCR'], ['PE']]), 'not_both');
+  assert.strictEqual(await why('2026-11-05', [[]], { clinic_type: 'E' }, '&kpi_only=0'), 'no_stage');
+  assert.strictEqual(await why('2026-11-06', []), 'no_visits');
 });
 
 test('บันทึกเวอร์ชัน sender จาก header x-sender-version และแสดงในหน้า admin', async () => {

@@ -46,12 +46,74 @@
     );
   }
 
+  // เหตุที่ รพ. ไม่มีแท่ง: [ข้อความสั้นบนกราฟ, คำอธิบายใต้กราฟ]
+  const NO_AVG = {
+    never_sent: ['ยังไม่เคยส่งข้อมูล', () => 'ยังไม่เคยส่งข้อมูลเข้าระบบ'],
+    no_visits: ['ไม่มี visit ช่วงนี้', () => 'ไม่มี visit ตามช่วงวันที่และตัวกรองที่เลือก'],
+    no_scr: ['ไม่มีเวลาคัดกรอง', (h) => `ส่งมา ${fmt(h.visits)} visit มีเวลาพบแพทย์ ${fmt(h.with_pe)} visit แต่ไม่มีเวลาคัดกรองเลย`],
+    no_pe: ['ไม่มีเวลาพบแพทย์', (h) => `ส่งมา ${fmt(h.visits)} visit มีเวลาคัดกรอง ${fmt(h.with_scr)} visit แต่ไม่มีเวลาพบแพทย์เลย`],
+    no_scr_pe: ['ขาดทั้งสองเวลา', (h) => `ส่งมา ${fmt(h.visits)} visit แต่ไม่มีทั้งเวลาคัดกรองและเวลาพบแพทย์`],
+    not_both: ['ไม่มี visit ที่เวลาครบ', (h) => `ส่งมา ${fmt(h.visits)} visit มีเวลาคัดกรอง ${fmt(h.with_scr)} visit และพบแพทย์ ${fmt(h.with_pe)} visit แต่ไม่มี visit ใดที่มีครบทั้งสองอย่างและใช้เวลาไม่เกิน 24 ชั่วโมง`],
+    no_stage: ['ไม่มีเวลาขั้นตอน', (h) => `ส่งมา ${fmt(h.visits)} visit แต่ไม่มีเวลาของขั้นตอนใดเลย`],
+  };
+  const LOW_COMPLETE = 50; // % ข้อมูลครบที่ต่ำกว่านี้ ให้เตือนว่าค่าเฉลี่ยอาจไม่แทนผู้ป่วยทั้งหมด
+
+  /** เขียนเหตุผลแนวตั้งตรงตำแหน่งที่ไม่มีแท่ง */
+  const emptyLabels = (hosp) => ({
+    id: 'emptyLabels',
+    afterDatasetsDraw({ ctx, chartArea, scales }) {
+      ctx.save();
+      ctx.font = `12px ${Chart.defaults.font.family}`;
+      ctx.fillStyle = '#475569';
+      ctx.textBaseline = 'middle';
+      hosp.forEach((h, i) => {
+        if (!h.no_avg) return;
+        ctx.save();
+        ctx.translate(scales.x.getPixelForValue(i), chartArea.bottom - 6);
+        ctx.rotate(-Math.PI / 2);
+        ctx.fillText(NO_AVG[h.no_avg][0], 0, 0);
+        ctx.restore();
+      });
+      ctx.restore();
+    },
+  });
+
+  function renderWhy(r, hosp, shortName) {
+    const box = document.getElementById('hospWhy');
+    const missing = hosp.filter((h) => h.no_avg);
+    const low = r.filter.complete_only ? hosp.filter((h) => h.measured && h.pct_complete < LOW_COMPLETE) : [];
+    const list = (rows, text) => el('ul', {}, ...rows.map((h) => el('li', {}, el('b', {}, shortName(h.hospname)), ` ${text(h)}`)));
+    const parts = [];
+    if (missing.length) parts.push(el('h3', {}, 'โรงพยาบาลที่ไม่มีแท่ง'), list(missing, (h) => NO_AVG[h.no_avg][1](h)));
+    if (low.length) {
+      parts.push(
+        el('h3', {}, 'ค่าเฉลี่ยที่ยังไม่แทนผู้ป่วยทั้งหมด'),
+        list(low, (h) => `คิดจาก ${fmt(h.measured)} visit ที่ข้อมูลครบ จากทั้งหมด ${fmt(h.visits)} visit (${fmt(h.pct_complete, 1)}%) ใน ${fmt(h.measured_days)} วัน`),
+      );
+    }
+    if (r.filter.complete_only && (low.length || missing.some((h) => h.visits))) {
+      const all = el('button', { type: 'button', class: 'ghost' }, 'ดูค่าเฉลี่ยจากทุก visit');
+      all.addEventListener('click', () => {
+        form.complete_only.checked = false;
+        load();
+      });
+      parts.push(
+        el('p', {}, 'ค่าเฉลี่ยคิดเฉพาะ visit ที่มีทั้งเวลาคัดกรองและเวลาพบแพทย์ ตรวจสิ่งที่ขาดและวิธีแก้ได้ที่หน้า ', el('a', { href: '/quality.html' }, 'คุณภาพข้อมูล')),
+        el('p', {}, all, ' ค่านี้อาจต่ำกว่าจริง เพราะ visit ที่ไม่มีเวลาขั้นตอนใดเลยนับเป็น 0 นาที'),
+      );
+    }
+    box.replaceChildren(...parts);
+    box.hidden = !parts.length;
+  }
+
   function renderCharts(r) {
     const t = r.filter.target;
-    const hosp = r.by_hospital.filter((h) => h.measured > 0 || !r.filter.hospcode);
+    const hosp = r.by_hospital;
     const shortName = (n) => String(n || '').replace(/^โรงพยาบาล/, 'รพ.');
+    renderWhy(r, hosp, shortName);
     chart('chHosp', {
       type: 'bar',
+      plugins: [emptyLabels(hosp)],
       data: {
         labels: hosp.map((h) => shortName(h.hospname)),
         datasets: [

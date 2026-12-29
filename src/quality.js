@@ -130,7 +130,7 @@ function hints(a) {
   const out = [];
   const saved = a.visits - (a.rejected || 0);
   if (saved < MIN_BASE) return out;
-  if (a.kpi >= MIN_BASE && a.scr / a.kpi < 0.05) out.push('แทบไม่มีเวลาคัดกรองทั้ง รพ.: ตรวจว่า HOSXP_SCREEN_DEPCODE ใน sender/.env ตรงกับจุดคัดกรองจริง (ค่าเริ่มต้น 002)');
+  if (a.kpi >= MIN_BASE && a.scr / a.kpi < 0.05) out.push('แทบไม่มีเวลาคัดกรองทั้ง รพ.: ตรวจว่า HOSXP_SCREEN_DEPCODE ใน sender/.env ตรงกับจุดคัดกรองจริง (ค่าเริ่มต้น 002) หารหัสได้ด้วย node sender/send.js --check-screen --date YYYY-MM-DD');
   if (a.pe_need >= MIN_BASE && a.pe / a.pe_need < 0.05) out.push('แทบไม่มีเวลาพบแพทย์ทั้ง รพ.: ตรวจตารางที่ใช้ด้วย node sender/send.js --check-schema');
   if (a.pe >= MIN_BASE && !a.dr) out.push('มีเวลาพบแพทย์แต่จำนวนแพทย์เป็น 0: ไม่มีผู้ตรวจที่ provider_type_code = 01 ตรวจด้วย node sender/send.js --check-doctors');
   if (a.dx / saved < 0.2) out.push('แทบไม่มีรหัสวินิจฉัยทั้ง รพ.: ถ้าตัวส่งอ่านจากฐานสำรอง ให้ตรวจว่าซิงก์ตาราง ovstdiag ครบหรือไม่');
