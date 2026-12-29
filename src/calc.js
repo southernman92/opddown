@@ -6,7 +6,7 @@
  *  - เวลาเริ่มนับ = time_regis
  *  - กรณีนัด (service_type = 2) และมาก่อนเวลานัด  -> เริ่มนับที่ time_appointment
  *    (ไม่นับเวลาที่ผู้ป่วยมาก่อนนัดเป็นการรอคอยของระบบ)
- *  - เวลาสิ้นสุด = time_finished
+ *  - เวลาสิ้นสุด = time_finished ยกเว้นเมื่อเป็นเวลาของผล Lab ที่ออกหลังรับยา/ชำระเงินแล้ว เช่น outlab (ดู splitLateLab)
  *  - Telemedicine (service_type = 5) และ ER (clinic_type = E) คำนวณเก็บไว้
  *    แต่ไม่นับรวมในตัวชี้วัด OPD 120 นาที (ดู isKpiVisit)
  */
@@ -73,13 +73,34 @@ function unionMinutes(intervals, lo, hi) {
 
 const round1 = (n) => Math.round(n * 10) / 10;
 
+/**
+ * แยกผล Lab ที่รายงานหลังรับยา/ชำระเงินครั้งสุดท้าย (เช่น outlab) ซึ่งผู้ป่วยไม่ได้รออยู่ จึงไม่นับเป็นเวลา Lab และไม่ยืดเวลารวม
+ * visit ที่ไม่มีทั้งเวลารับยาและชำระเงินไม่เปลี่ยน · ขั้นตอนอื่นที่เกิดหลังรับยา/ชำระเงิน (เช่น พบแพทย์ซ้ำ) ยังนับตามปกติ
+ * @returns kept = stamps ที่ใช้คำนวณ, late = ใบ Lab ที่ไม่นับ,
+ *   finished = เวลาสิ้นสุด (ms): ถ้า time_finished มาจากผล Lab ที่ไม่นับ ใช้ขั้นตอนสุดท้ายที่เหลือแทน ไม่เช่นนั้นคงค่าที่ HIS ส่งมา
+ */
+function splitLateLab(visit, stamps = []) {
+  const finished = parseTime(visit.time_finished);
+  const ends = (list) => list
+    .map((s) => [parseTime(s.time_start), parseTime(s.time_end)])
+    .filter(([a, b]) => a !== null && b !== null && b >= a)
+    .map(([, b]) => b);
+  const left = Math.max(...ends(stamps.filter((s) => s.stage_code === 'DRUG' || s.stage_code === 'CASH')));
+  if (!Number.isFinite(left)) return { kept: stamps, late: [], finished };
+  const isLate = (s) => s.stage_code === 'LAB' && parseTime(s.time_end) > left;
+  const late = stamps.filter(isLate);
+  if (!late.length) return { kept: stamps, late, finished };
+  const kept = stamps.filter((s) => !isLate(s));
+  const fromLab = late.some((s) => parseTime(s.time_end) === finished);
+  return { kept, late, finished: fromLab ? Math.max(parseTime(visit.time_regis), ...ends(kept)) : finished };
+}
+
 /** เวลาเริ่มนับ: ผู้ป่วยนัดที่มาก่อนเวลานัดเริ่มที่เวลานัด นอกนั้นเริ่มที่เวลาลงทะเบียน */
 function visitStart(visit) {
   const regis = parseTime(visit.time_regis);
-  const finished = parseTime(visit.time_finished);
   const appt = parseTime(visit.time_appointment);
   const early = String(visit.service_type) === '2' && appt !== null && regis !== null && appt > regis;
-  return { start: early ? appt : regis, basis: early ? 'appointment' : 'regis', finished };
+  return { start: early ? appt : regis, basis: early ? 'appointment' : 'regis' };
 }
 
 /**
@@ -87,7 +108,8 @@ function visitStart(visit) {
  * @param stamps opd_visit_timestamp[]
  */
 function computeUsage(visit, stamps = []) {
-  const { start, basis, finished } = visitStart(visit);
+  const { start, basis } = visitStart(visit);
+  const { kept, late, finished } = splitLateLab(visit, stamps);
   const consult = stamps.filter((s) => CONSULT_STAGES.includes(s.stage_code)).length;
   const investigation = stamps.filter((s) => INVESTIGATION_STAGES.includes(s.stage_code)).length;
 
@@ -98,14 +120,17 @@ function computeUsage(visit, stamps = []) {
 
   const stages = {};
   const intervals = [];
-  for (const s of stamps) {
+  const labs = [];
+  for (const s of kept) {
     const a = parseTime(s.time_start);
     const b = parseTime(s.time_end);
     if (a === null || b === null || b < a) continue;
     const mins = (b - a) / 60000;
     stages[s.stage_code] = round1((stages[s.stage_code] || 0) + mins);
     intervals.push([a, b]);
+    if (s.stage_code === 'LAB') labs.push([a, b]);
   }
+  if (labs.length) stages.LAB = round1(unionMinutes(labs, -Infinity, Infinity)); // หลายใบซ้อนกันนับช่วงที่ซ้อนครั้งเดียว
   const service = Math.min(total, unionMinutes(intervals, start, finished));
   const detail = {
     start_basis: basis,
@@ -113,6 +138,7 @@ function computeUsage(visit, stamps = []) {
     service: round1(service),
     wait: round1(Math.max(0, total - service)),
     stages,
+    ...(late.length ? { late_lab: late.length, finished: formatTime(finished) } : {}),
   };
   return {
     minute_usage: Math.round(total),
@@ -132,8 +158,9 @@ const MAX_STEP_MIN = 24 * 60;
  * visit ที่ไม่มี stage เลยไม่มีเวลาสิ้นสุดจริง จึงไม่คิด total; ค่าที่เกิน 24 ชม. ถือเป็นผลข้ามวัน/บันทึกผิด ไม่นำมาเฉลี่ย
  */
 function computeSteps(visit, stamps = []) {
+  const { kept, finished } = splitLateLab(visit, stamps);
   const byStage = {};
-  for (const s of stamps) {
+  for (const s of kept) {
     const a = parseTime(s.time_start);
     const b = parseTime(s.time_end);
     if (a === null || b === null || b < a) continue;
@@ -146,7 +173,7 @@ function computeSteps(visit, stamps = []) {
   };
   const min = (list, i) => Math.min(...list.map((x) => x[i]));
   const { SCR, PE, DRUG } = byStage;
-  const { start, finished } = visitStart(visit);
+  const { start } = visitStart(visit);
   const total = stamps.length && start !== null && finished !== null ? finished - start : null;
   let drug = null;
   if (PE && DRUG) {
@@ -191,8 +218,9 @@ function isComplete(visit, stages, total) {
  * เวลาเข้าประตู = time_arrival ถ้าสมเหตุสมผล (ไม่เกิน 24 ชม. ก่อนลงทะเบียน และไม่หลังเริ่มตรวจ/สิ้นสุด) ไม่เช่นนั้นใช้ time_regis
  */
 function computeErSteps(visit, stamps = []) {
+  const { kept, finished } = splitLateLab(visit, stamps);
   const by = {};
-  for (const s of stamps) {
+  for (const s of kept) {
     const a = parseTime(s.time_start);
     const b = parseTime(s.time_end);
     if (a === null || b === null || b < a) continue;
@@ -204,7 +232,6 @@ function computeErSteps(visit, stamps = []) {
   const span = (list) => (list ? ok(unionMinutes(list, -Infinity, Infinity) * 60000) : null);
   const regis = parseTime(visit.time_regis);
   const arrival = parseTime(visit.time_arrival);
-  const finished = parseTime(visit.time_finished);
   const peStart = first(by.PE);
   const peEnd = last(by.PE);
   const useArrival = arrival !== null && regis - arrival <= MAX_STEP_MIN * 60000 && arrival <= (peStart ?? finished);
@@ -225,4 +252,4 @@ function computeErSteps(visit, stamps = []) {
   };
 }
 
-module.exports = { computeErSteps, isComplete, parseTime, formatTime, normalizeTime, normalizeDate, computeUsage, computeSteps, isKpiVisit, unionMinutes };
+module.exports = { splitLateLab, computeErSteps, isComplete, parseTime, formatTime, normalizeTime, normalizeDate, computeUsage, computeSteps, isKpiVisit, unionMinutes };

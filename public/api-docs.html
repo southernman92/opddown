@@ -106,6 +106,7 @@
       <h2>หลักการคำนวณระยะเวลา</h2>
       <ul>
         <li><b>minute_usage</b> = time_finished − เวลาเริ่ม · เวลาเริ่ม = time_regis ยกเว้นผู้ป่วยนัด (service_type 2) ที่มาก่อนเวลานัด จะเริ่มนับที่ time_appointment</li>
+        <li><b>Lab</b>: ผล Lab ที่ออกหลังรับยาหรือชำระเงินครั้งสุดท้าย (เช่น outlab) ไม่นับเป็นเวลา Lab และไม่ยืดเวลารวม แม้ time_finished ที่ส่งมาจะเป็นเวลาของผล Lab นั้น · visit ที่ไม่มีทั้งเวลารับยาและชำระเงินยังนับตามเดิม · หลายใบที่ซ้อนกันนับช่วงที่ซ้อนครั้งเดียว · ส่งข้อมูลแบบเดิมได้ ไม่ต้องตัดใบ Lab ออก</li>
         <li><b>ER</b> (clinic_type E): หน้า "ห้องฉุกเฉิน" เริ่มนับที่ time_arrival (เวลาเข้าห้องฉุกเฉิน) ถ้าไม่ส่งจะใช้ time_regis · triage_level ที่ไม่ได้บันทึกให้ส่ง N</li>
         <li><b>minute_usage_detail</b> = เวลารวมแยก stage, เวลารับบริการจริง (union ของช่วงเวลาทุก stage) และเวลารอคอยระหว่างขั้นตอน</li>
         <li><b>consult</b> = จำนวน stage CONS · <b>investigation</b> = จำนวน stage LAB, XRAY, PATHO, CYTO</li>

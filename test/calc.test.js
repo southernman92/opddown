@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseTime, normalizeTime, computeUsage, isKpiVisit } = require('../src/calc');
+const { parseTime, normalizeTime, computeUsage, computeSteps, computeErSteps, isKpiVisit } = require('../src/calc');
 const { buildPayload, parseSqlFile, chunkBySize, mergeFallbackPe } = require('../sender/build');
 const fs = require('fs');
 const path = require('path');
@@ -73,4 +73,48 @@ test('mergeFallbackPe เติม PE จาก service_time เฉพาะ vn 
   const m = mergeFallbackPe(stamps, fb);
   assert.strictEqual(m.added, 2);
   assert.deepStrictEqual(m.stamps.filter((t) => t.stage_code === 'PE').map((t) => t.reference_code), ['ว.1', 'ว.2', null]);
+});
+
+const T = (stage_code, a, b) => ({ stage_code, time_start: a.length > 5 ? a : `2026-12-21 ${a}:00`, time_end: b.length > 5 ? b : `2026-12-21 ${b}:00` });
+const V = (finished, over = {}) => ({ time_regis: '2026-12-21 08:30:00', time_finished: finished.length > 5 ? finished : `2026-12-21 ${finished}:00`, service_type: '1', clinic_type: 'G', ...over });
+const CARE = [T('SCR', '08:40', '08:45'), T('PE', '08:50', '09:00'), T('LAB', '09:00', '10:00'), T('PE', '10:30', '10:40'), T('CASH', '11:00', '11:05'), T('DRUG', '11:10', '11:30')];
+
+test('outlab ที่ออกผลหลังรับยาไม่ยืดเวลารวมและไม่นับเวลา Lab ทั้งวันเดียวกันและข้ามวัน', () => {
+  for (const end of ['2026-12-21 15:00:00', '2026-12-24 09:00:00']) {
+    const stamps = [...CARE, T('LAB', '09:00', end)];
+    const u = computeUsage(V(end), stamps);
+    assert.strictEqual(u.minute_usage, 180);
+    assert.strictEqual(u.minute_usage_detail.stages.LAB, 60);
+    assert.strictEqual(u.minute_usage_detail.finished, '2026-12-21 11:30:00');
+    assert.strictEqual(u.minute_usage_detail.late_lab, 1);
+    assert.strictEqual(u.investigation, 2);
+    const s = computeSteps(V(end), stamps);
+    assert.deepStrictEqual([s.complete, s.total, s.lab], [true, 180, 60]);
+    const er = computeErSteps(V(end, { clinic_type: 'E' }), stamps);
+    assert.deepStrictEqual([er.total, er.leave, er.lab], [180, 50, 60]);
+  }
+});
+
+test('ไม่มีรับยา/ชำระเงิน: คิดแบบเดิม · มีอย่างใดอย่างหนึ่งก็ใช้เกณฑ์ใหม่', () => {
+  const lab = T('LAB', '09:00', '15:00');
+  const only = (...codes) => computeUsage(V('15:00'), [...CARE.filter((s) => codes.includes(s.stage_code)), lab]);
+  const none = only('SCR', 'PE');
+  assert.strictEqual(none.minute_usage, 390);
+  assert.strictEqual(none.minute_usage_detail.stages.LAB, 360);
+  assert.ok(!('late_lab' in none.minute_usage_detail));
+  assert.strictEqual(only('SCR', 'PE', 'CASH').minute_usage, 155);
+  assert.strictEqual(only('SCR', 'PE', 'DRUG').minute_usage, 180);
+});
+
+test('ขั้นตอนอื่นหลังรับยายังนับ, ผล Lab พร้อมเวลารับยายังนับ และคงเวลาสิ้นสุดที่ HIS ส่งมาเอง', () => {
+  const lab = T('LAB', '09:00', '15:00');
+  assert.strictEqual(computeUsage(V('15:00'), [...CARE, lab, T('PE', '13:00', '13:30')]).minute_usage, 300);
+  assert.strictEqual(computeUsage(V('11:30'), [...CARE, T('LAB', '09:00', '11:30')]).minute_usage_detail.stages.LAB, 150);
+  assert.strictEqual(computeUsage(V('11:45'), [...CARE, lab]).minute_usage, 195);
+});
+
+test('Lab หลายใบที่ซ้อนกันนับครั้งเดียว ส่วน stage อื่นบวกเหมือนเดิม', () => {
+  const stages = (list) => computeUsage(V('12:00'), list).minute_usage_detail.stages;
+  assert.strictEqual(stages([T('LAB', '09:00', '10:00'), T('LAB', '09:30', '10:30'), T('LAB', '11:00', '11:10')]).LAB, 100);
+  assert.strictEqual(stages([T('XRAY', '09:00', '10:00'), T('XRAY', '09:30', '10:30')]).XRAY, 120);
 });

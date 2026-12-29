@@ -1,6 +1,6 @@
 'use strict';
 const ref = require('./reference');
-const { normalizeDate, parseTime, isComplete, isKpiVisit } = require('./calc');
+const { splitLateLab, normalizeDate, parseTime, isComplete, isKpiVisit } = require('./calc');
 
 const stageName = Object.fromEntries(ref.staging.map((s) => [s.stage_code, s.stage_name]));
 const triageName = Object.fromEntries(ref.triage.map((s) => [s.triage_code, `${s.triage_code} ${s.color}`]));
@@ -206,7 +206,7 @@ function makeDashboard(db) {
         triage_level: v.triage_level,
         service_type: serviceName[v.service_type] || v.service_type,
         time_regis: v.time_regis,
-        time_finished: v.time_finished,
+        time_finished: (v.detail && v.detail.finished) || v.time_finished, // ไม่ใช้เวลาของผล Lab ที่ออกหลังรับยา/ชำระเงิน
         minute_usage: v.minute_usage,
         wait: v.detail ? v.detail.wait : null,
         bottleneck: v.detail ? topStage(v.detail.stages) : null,
@@ -296,6 +296,7 @@ function makeDashboard(db) {
       .prepare('SELECT stage_code, reference_type, reference_code, clinic_code, clinic_type, time_start, time_end, detail FROM opd_visit_timestamp WHERE visit_id = ? ORDER BY time_start, log_id')
       .all(visitId)
       .map((t) => ({ ...t, stage_name: stageName[t.stage_code] || t.stage_code }));
+    for (const t of splitLateLab(v, v.timestamps).late) t.not_counted = true;
     v.diagnosis = db.prepare('SELECT diagtype, diagcode_type, diagcode FROM diagnosis_opd WHERE visit_id = ? ORDER BY diagtype').all(visitId);
     return v;
   }

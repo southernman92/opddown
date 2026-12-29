@@ -272,6 +272,7 @@
       const { result: v } = await apiFetch(`/api/dashboard/visit/${encodeURIComponent(visitId)}`);
       document.getElementById('dlgTitle').textContent = `${v.hospname || v.hospcode} · VN ${v.vn}`;
       const d = v.minute_usage_detail || {};
+      const finished = d.finished || v.time_finished;
       const meta = el(
         'div',
         { class: 'meta' },
@@ -281,7 +282,7 @@
         el('div', {}, el('b', {}, 'เวลานัด'), v.time_appointment ? v.time_appointment.slice(11, 16) : '-'),
         el('div', {}, el('b', {}, 'มาถึง'), v.time_arrival ? v.time_arrival.slice(11, 16) : '-'),
         el('div', {}, el('b', {}, 'ลงทะเบียน'), v.time_regis.slice(11, 16)),
-        el('div', {}, el('b', {}, 'เสร็จสิ้น'), v.time_finished.slice(11, 16)),
+        el('div', {}, el('b', {}, 'เสร็จสิ้น'), finished.slice(11, 16)),
         el('div', {}, el('b', {}, 'รวม'), `${fmt(v.minute_usage)} นาที`),
         el('div', {}, el('b', {}, 'รับบริการจริง'), `${fmt(d.service, 0)} นาที`),
         el('div', {}, el('b', {}, 'รอระหว่างขั้นตอน'), `${fmt(d.wait, 0)} นาที`),
@@ -289,10 +290,15 @@
         el('div', {}, el('b', {}, 'Lab/X-ray · Consult'), `${v.investigation} · ${v.consult}`),
       );
       const start = Date.parse(((d.start_basis === 'appointment' ? v.time_appointment : v.time_regis) || v.time_regis).replace(' ', 'T'));
-      const end = Date.parse(v.time_finished.replace(' ', 'T'));
+      const end = Date.parse(finished.replace(' ', 'T'));
       const span = Math.max(end - start, 60000);
       const tl = el('div', { class: 'timeline' });
       for (const s of v.timestamps) {
+        if (s.not_counted) {
+          const day = s.time_end.slice(0, 10) === s.time_start.slice(0, 10) ? '' : `${thDate(s.time_end.slice(0, 10))} `;
+          tl.append(el('div', { class: 'tl-row' }, el('div', {}, `${s.stage_code} ${s.stage_name}`), el('div', { class: 'muted' }, 'ไม่นับ: ผลออกหลังรับยา/ชำระเงิน'), el('div', { class: 'muted' }, `${s.time_start.slice(11, 16)}-${day}${s.time_end.slice(11, 16)}`)));
+          continue;
+        }
         const a = Date.parse(s.time_start.replace(' ', 'T'));
         const b = Date.parse(s.time_end.replace(' ', 'T'));
         const left = Math.max(0, ((a - start) / span) * 100);
@@ -309,7 +315,7 @@
       }
       if (!v.timestamps.length) tl.append(el('div', { class: 'empty' }, 'ไม่มีข้อมูล opd_visit_timestamp'));
       const dx = v.diagnosis.length ? el('p', { class: 'muted' }, `ICD-10: ${v.diagnosis.map((x) => `${x.diagcode || '-'} (type ${x.diagtype})`).join(', ')}`) : null;
-      body.replaceChildren(meta, el('h4', {}, 'Timeline รายขั้นตอน'), tl, dx);
+      body.replaceChildren(meta, el('h4', {}, 'Timeline รายขั้นตอน'), tl, ...(dx ? [dx] : []));
     } catch (e) {
       body.replaceChildren(el('div', { class: 'empty' }, `โหลดข้อมูลไม่สำเร็จ: ${e.message}`));
     }

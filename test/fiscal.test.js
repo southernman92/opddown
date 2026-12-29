@@ -113,6 +113,26 @@ test('คิดเวลาเฉพาะข้อมูลครบถ้ว�
   assert.deepStrictEqual(pick(upgraded.overview({}).selected), [3, 1, 33.3, 1, 105, 1]);
 });
 
+test('หลังอัปเดต ข้อมูลเดิมที่ outlab ยืดเวลาถูกคำนวณใหม่ให้เอง โดยไม่แตะข้อมูลที่ รพ. ส่งและเวลาที่ส่งล่าสุด', async () => {
+  const { db, save } = setup();
+  const d = '2026-12-21';
+  const end = '2026-12-23 09:00:00';
+  const v = visit('out', d, { time_finished: end });
+  v.opd_visit_timestamp.push({ stage_code: 'LAB', time_start: `${d} 08:20:00`, time_end: end });
+  save([v, visit('1', d)]);
+  // จำลองค่าที่เก็บด้วยวิธีคำนวณเดิม
+  const old = JSON.stringify({ start_basis: 'regis', total: 2940, service: 2930, wait: 10, stages: { SCR: 5, LAB: 2960, PE: 10, DRUG: 15 } });
+  db.prepare("UPDATE opd_visit SET minute_usage = 2940, minute_usage_detail = ?, lastupdate = '2026-12-21 10:00:00' WHERE vn = 'out'").run(old);
+  db.pragma('user_version = 2');
+  const upgraded = makeFiscal(db, { today });
+  await upgraded.startBackfill();
+  const row = db.prepare("SELECT * FROM opd_visit WHERE vn = 'out'").get();
+  assert.deepStrictEqual([row.minute_usage, row.time_finished, row.lastupdate], [105, end, '2026-12-21 10:00:00']);
+  assert.strictEqual(JSON.parse(row.minute_usage_detail).stages.LAB, 40);
+  const s = upgraded.overview({}).selected;
+  assert.deepStrictEqual([s.complete, s.measured, s.total.avg, s.lab.avg], [2, 2, 105, 40]);
+});
+
 test('ประเภท รพ. บันทึกผ่าน admin และไม่หายเมื่อแก้ไขโดยไม่ระบุ', async () => {
   const db = openDb(':memory:');
   const app = createApp({ db, jwtSecret: 's', adminPassword: 'pw', version: 't', today });

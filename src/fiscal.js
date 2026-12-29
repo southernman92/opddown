@@ -6,10 +6,10 @@
  * - ปรับทุกครั้งที่ รพ. ส่งข้อมูล (refreshDay)
  * - ข้อมูลที่มีอยู่ก่อนอัปเดตเวอร์ชัน จะถูกสรุปย้อนหลังให้เองเบื้องหลัง (startBackfill)
  */
-const { computeSteps, formatTime, parseTime, isKpiVisit } = require('./calc');
+const { computeSteps, computeUsage, formatTime, parseTime, isKpiVisit } = require('./calc');
 
 // เพิ่มเลขนี้เมื่อเปลี่ยนวิธีคำนวณ เพื่อให้ระบบสรุปใหม่ทั้งหมดเอง
-const STAT_VERSION = 2;
+const STAT_VERSION = 3; // 3 = ผล Lab ที่ออกหลังรับยา/ชำระเงินไม่นับ
 const METRICS = ['total', 'wait_scr', 'scr', 'wait_doc', 'exam', 'drug', 'lab', 'xray'];
 const STEP_NAMES = {
   wait_scr: 'รอคัดกรอง',
@@ -47,13 +47,22 @@ function makeFiscal(db, opts = {}) {
   CREATE INDEX IF NOT EXISTS idx_daily_date ON opd_daily_stat (visit_date);`);
   db.pragma(`user_version = ${STAT_VERSION}`);
 
-  const selVisits = db.prepare(`SELECT visit_id, service_type, clinic_type, time_appointment, time_regis, time_finished
+  const selVisits = db.prepare(`SELECT visit_id, service_type, clinic_type, time_appointment, time_regis, time_finished,
+      minute_usage, minute_usage_detail
     FROM opd_visit WHERE hospcode = ? AND visit_date = ?`);
   const selStamps = db.prepare(`SELECT t.visit_id, t.stage_code, t.time_start, t.time_end
     FROM opd_visit v JOIN opd_visit_timestamp t ON t.visit_id = v.visit_id WHERE v.hospcode = ? AND v.visit_date = ?`);
+  const updUsage = db.prepare('UPDATE opd_visit SET minute_usage = ?, minute_usage_detail = ? WHERE visit_id = ?');
   const delDay = db.prepare('DELETE FROM opd_daily_stat WHERE hospcode = ? AND visit_date = ?');
   const cols = ['hospcode', 'visit_date', 'hour', 'kpi', 'complete', 'visits', 'within_target', ...METRICS.flatMap((m) => [`${m}_sum`, `${m}_n`])];
   const insStat = db.prepare(`INSERT INTO opd_daily_stat (${cols.join(',')}) VALUES (${cols.map((c) => `@${c}`).join(',')})`);
+
+  /** คำนวณเวลาที่เก็บไว้กับ visit ใหม่จาก stage เดิม เมื่อวิธีคำนวณเปลี่ยน (รพ. ไม่ต้องส่งซ้ำ และไม่แตะ lastupdate) */
+  function refreshUsage(v, stamps) {
+    const u = computeUsage(v, stamps);
+    const detail = u.minute_usage_detail ? JSON.stringify(u.minute_usage_detail) : null;
+    if (u.minute_usage !== v.minute_usage || detail !== v.minute_usage_detail) updUsage.run(u.minute_usage, detail, v.visit_id);
+  }
 
   /** สรุปข้อมูล 1 รพ. 1 วันใหม่ทั้งวัน */
   const refreshDay = db.transaction((hospcode, date) => {
@@ -66,7 +75,9 @@ function makeFiscal(db, opts = {}) {
     for (const v of selVisits.all(hospcode, date)) {
       const hour = Number(v.time_regis.slice(11, 13));
       const kpi = isKpiVisit(v) ? 1 : 0;
-      const steps = computeSteps(v, stamps.get(v.visit_id) || []);
+      const list = stamps.get(v.visit_id) || [];
+      refreshUsage(v, list);
+      const steps = computeSteps(v, list);
       const complete = steps.complete ? 1 : 0;
       const key = `${hour}|${kpi}|${complete}`;
       let row = acc.get(key);

@@ -40,7 +40,7 @@ for (const code of ['SCR', 'PE']) for (const [r, text] of Object.entries(REASON)
 define('DX_none', 'DX', 'fix', 'วินิจฉัย: ไม่มีรหัสวินิจฉัย', 'ovstdiag');
 define('DX_no_principal', 'DX', 'fix', 'วินิจฉัย: ไม่มีวินิจฉัยหลัก (diagtype 1)', 'ovstdiag.diagtype');
 define('DX_no_type', 'DX', 'fix', 'วินิจฉัย: มีรหัสแต่ไม่ระบุประเภท', 'ovstdiag.diagtype');
-define('TIME_over24', 'TIME', 'fix', 'เวลา: รวมเกิน 24 ชั่วโมง', 'วันที่ของขั้นตอนสุดท้าย หรือผล Lab ที่รายงานข้ามวัน');
+define('TIME_over24', 'TIME', 'fix', 'เวลา: รวมเกิน 24 ชั่วโมง', 'วันที่ของขั้นตอนสุดท้าย หรือผล Lab ที่รายงานข้ามวันใน visit ที่ไม่มีเวลารับยา/ชำระเงิน');
 define('CLINIC_none', 'OTHER', 'fix', 'ไม่ระบุห้องตรวจ', 'ovst.main_dep');
 define('TRIAGE_none', 'OTHER', 'fix', 'ER: ไม่บันทึกระดับ Triage', 'er_regist.er_emergency_level_id');
 define('REJECT', 'OTHER', 'fix', 'ระบบไม่รับ visit นี้', 'ดูข้อความในรายการ');
