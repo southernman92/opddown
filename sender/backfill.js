@@ -89,6 +89,16 @@ function acquireLock(dir = STATE_DIR) {
   return { touch: () => fs.writeFileSync(file, String(process.pid)), release: () => fs.rmSync(file, { force: true }) };
 }
 
+/** ปลดล็อกของ process นี้ก่อนจบแบบฉุกเฉิน */
+function releaseOwnLock(dir = STATE_DIR) {
+  const file = path.join(dir, 'backfill.lock');
+  try {
+    if (fs.readFileSync(file, 'utf8') === String(process.pid)) fs.rmSync(file, { force: true });
+  } catch {
+    /* ไม่มีล็อก */
+  }
+}
+
 /**
  * @param sendDay async (วันที่) => { ok, fail }
  * @param force   ผู้ใช้สั่งเอง (--backfill): ไม่สนใจช่วงเวลา
@@ -197,4 +207,4 @@ function updateDue(now, dir = STATE_DIR) {
   return age === null || age > (inWindow(now) ? 20 * HOUR : PATIENCE);
 }
 
-module.exports = { BACKFILL_FROM, inWindow, acquireLock, openState, pendingDays, allowance, runBackfill, runRefresh, updateDue };
+module.exports = { BACKFILL_FROM, inWindow, acquireLock, openState, pendingDays, allowance, runBackfill, runRefresh, releaseOwnLock, updateDue };
