@@ -101,7 +101,7 @@ test('หน้าคุณภาพข้อมูล: ปัญหาราย
     });
     const cred = await json('/api/admin/hospitals/10002/credentials', adm, {});
     const login = await json('/api/his/login/api-key', { 'x-api-key': cred.api_key, 'x-secret-key': cred.secret_key });
-    assert.deepStrictEqual(login.features, ['data_quality']);
+    assert.deepStrictEqual(login.features, ['data_quality', 'screen_report']);
     const own = { Authorization: `Bearer ${login.token}` };
     const mine = (await json('/api/quality/visits?level=all&hospcode=10001', own)).result; // ขอของ รพ. อื่น
     assert.deepStrictEqual(mine.rows.map((v) => v.vn), ['old']);

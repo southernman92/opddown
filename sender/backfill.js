@@ -16,6 +16,8 @@ const WINDOW = { start: 20, end: 6 }; // เวลาไทย
 const HOUR = 3600000;
 const PATIENCE = 72 * HOUR;
 const LOCK_STALE = HOUR / 2;
+// เปลี่ยนค่านี้ = ทุก รพ. ส่งย้อนหลังใหม่ทั้งช่วงหนึ่งครั้ง (กลางคืน) ใช้เมื่อรุ่นใหม่ทำให้ข้อมูลเดิมถูกต้องขึ้น
+const RESEND = 'screen-1';
 const STATE_DIR = path.join(__dirname, '.state');
 
 const thai = (ms) => new Date(ms + 7 * HOUR);
@@ -50,6 +52,7 @@ function openState(target, now, dir = STATE_DIR) {
     const before = Object.keys(all).filter((k) => k.startsWith(`${target}|`)).map((k) => all[k]);
     entry.done = [...new Set(before.flatMap((e) => e.done))].filter((d) => d >= BACKFILL_FROM).sort();
     entry.visits = before.reduce((n, e) => n + e.visits, 0);
+    if (before.length && before.every((e) => e.resend === RESEND)) entry.resend = RESEND;
   }
   const save = () => {
     fs.mkdirSync(dir, { recursive: true });
@@ -57,8 +60,30 @@ function openState(target, now, dir = STATE_DIR) {
     fs.writeFileSync(tmp, JSON.stringify({ ...all, [key]: entry }, null, 1));
     fs.renameSync(tmp, file);
   };
-  if (!all[key]) save();
-  return { entry, save, dir };
+  const isNew = !all[key];
+  const state = { entry, save, dir };
+  if (entry.resend !== RESEND) {
+    entry.resend = RESEND;
+    if (entry.done.length) restart(state, now);
+    else save();
+  } else if (isNew) save();
+  return state;
+}
+
+/** ส่งย้อนหลังใหม่ทั้งช่วง (ข้อมูลเดิมถูกแทนที่ ไม่ซ้ำ) เริ่มจากวันล่าสุดเพื่อให้ Dashboard ช่วงปัจจุบันถูกต้องก่อน */
+function restart({ entry, save }, now) {
+  Object.assign(entry, { firstSeen: now, to: thaiDay(now - 24 * HOUR), done: [], visits: 0, completedAt: null, newestFirst: true });
+  save();
+}
+
+/** จุดคัดกรองที่ใช้เปลี่ยนไป (ตัวส่งพบเอง, สสจ. เลือก หรือแก้ sender/.env): ส่งย้อนหลังใหม่ด้วยรหัสใหม่ */
+function applyScreen(state, key, now) {
+  if (state.entry.screen === key) return false;
+  const first = state.entry.screen === undefined;
+  state.entry.screen = key;
+  if (first && !state.entry.done.length) state.save();
+  else restart(state, now);
+  return true;
 }
 
 function pendingDays({ entry }) {
@@ -106,6 +131,7 @@ function releaseOwnLock(dir = STATE_DIR) {
 async function runBackfill(state, sendDay, { force = false, now = Date.now, pause = 1000, log = console.log, describe = (e) => e.message } = {}) {
   const { entry, save, dir } = state;
   const days = pendingDays(state);
+  if (entry.newestFirst) days.reverse();
   if (!days.length) {
     if (force) log(`ส่งย้อนหลังตั้งแต่ ${BACKFILL_FROM} ครบแล้ว ไม่มีวันที่ค้าง`);
     return true;
@@ -119,7 +145,7 @@ async function runBackfill(state, sendDay, { force = false, now = Date.now, paus
   let failed = 0;
   let streak = 0;
   try {
-    log(`ส่งย้อนหลังอัตโนมัติ: เหลือ ${days.length} วัน (${days[0]} ถึง ${days[days.length - 1]})`);
+    log(`ส่งย้อนหลังอัตโนมัติ: เหลือ ${days.length} วัน (เริ่มจาก ${days[0]} ถึง ${days[days.length - 1]})`);
     for (const d of days) {
       if (!force && sent >= allowance(state, now())) break;
       lock.touch();
@@ -207,4 +233,4 @@ function updateDue(now, dir = STATE_DIR) {
   return age === null || age > (inWindow(now) ? 20 * HOUR : PATIENCE);
 }
 
-module.exports = { BACKFILL_FROM, inWindow, acquireLock, openState, pendingDays, allowance, runBackfill, runRefresh, releaseOwnLock, updateDue };
+module.exports = { BACKFILL_FROM, STATE_DIR, RESEND, applyScreen, inWindow, acquireLock, openState, pendingDays, allowance, runBackfill, runRefresh, releaseOwnLock, updateDue };

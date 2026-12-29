@@ -31,9 +31,10 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { parseSqlFile, buildPayload, chunkBySize, mergeFallbackPe, backfillDates } = require('./build');
+const { parseSqlFile, buildPayload, chunkBySize, mergeFallback, mergeFallbackPe, backfillDates } = require('./build');
 const { loadEnv, api, postJson, describeError } = require('./common');
-const { openState, pendingDays, allowance, runBackfill, runRefresh, releaseOwnLock, updateDue } = require('./backfill');
+const { openState, pendingDays, allowance, runBackfill, runRefresh, releaseOwnLock, updateDue, applyScreen } = require('./backfill');
+const screen = require('./screen');
 const { gitVersion } = require('../src/version');
 
 function parseArgs(argv) {
@@ -138,8 +139,9 @@ async function main() {
     // ส่ง data_quality เฉพาะปลายทางที่แจ้งว่ารองรับ (ระบบจังหวัด) ส่วนกลางได้รูปแบบเดิมทุกประการ
     let quality = args.dryRun && Boolean(queries.stamps_incomplete);
     let tokenAt = 0;
+    let login = {};
     const signIn = async () => {
-      const login = await api(`${apiUrl}/login/api-key`, { headers: { api_key: env.API_KEY || '', secret_key: env.SECRET_KEY || '', 'x-sender-version': gitVersion() } });
+      login = await api(`${apiUrl}/login/api-key`, { headers: { api_key: env.API_KEY || '', secret_key: env.SECRET_KEY || '', 'x-sender-version': gitVersion() } });
       token = login.token;
       quality = Boolean(queries.stamps_incomplete) && Array.isArray(login.features) && login.features.includes('data_quality');
       tokenAt = Date.now();
@@ -157,6 +159,8 @@ async function main() {
         }
       }
       const p = { screen_dep: env.HOSXP_SCREEN_DEPCODE || '002' };
+      let plan = { mode: 'none', codes: [] };
+      if (!args.checkSchema && !args.checkScreen && !args.checkDoctors) plan = await planScreen();
       const sendDay = async (d) => {
         const q = { ...p, vstdate: d };
         if (args.checkSchema) {
@@ -184,6 +188,12 @@ async function main() {
         }
         const [visits] = await conn.execute(queries.visits, q);
         let [stamps] = await conn.execute(queries.stamps, q);
+        const scr = await screen.screenRows(conn, d, stamps, plan, visits.length);
+        if (scr.length) {
+          const m = mergeFallback(stamps, scr, 'SCR');
+          stamps = m.stamps;
+          if (m.added) console.log(`${d}: ใช้เวลาคัดกรองจาก depcode ${plan.codes.join(', ')} (${plan.mode === 'central' ? 'สสจ. กำหนด' : 'ตัวส่งพบเอง'}) ${m.added} visit`);
+        }
         const peSource = (env.HOSXP_PE_SOURCE || 'auto').toLowerCase();
         if (peSource === 'service_time') stamps = stamps.filter((t) => t.stage_code !== 'PE');
         if (peSource !== 'ovst_service_time' && queries.stamps_pe_service_time) {
@@ -224,6 +234,49 @@ async function main() {
         console.log(`${d}: ส่ง ${data.length} visit สำเร็จ ${ok} ผิดพลาด ${fail}`);
         return { ok, fail };
       };
+      /** จุดคัดกรองที่จะใช้เมื่อรหัสที่ตั้งไว้ไม่มีคิว วิเคราะห์หรือรายงานไม่สำเร็จ = ใช้ผลครั้งก่อน ไม่กระทบการส่งปกติ */
+      async function planScreen() {
+        const now = Date.now();
+        let st = screen.load();
+        const attempt = async (what, fn) => {
+          try {
+            await fn();
+          } catch (e) {
+            if (e.fatal) throw e;
+            console.warn(`${what}ไม่ได้: ${describeError(e)}`);
+          }
+        };
+        const persist = () => { if (!args.dryRun) screen.save(st); };
+        if (screen.analysisDue(st, p.screen_dep, now)) {
+          await attempt('ตรวจหาจุดคัดกรอง', async () => {
+            const last = st;
+            st = { ...st, at: now, configured: p.screen_dep }; // ไม่สำเร็จ: ลองใหม่รอบถัดไปตามกำหนด ไม่ใช่ทุก 30 นาที
+            const report = { ...(await screen.analyse(conn, p.screen_dep, now)), custom_sql: path.basename(sqlFile) !== 'hosxp-xe4.sql' };
+            st = screen.remember(last, report, now);
+            console.log(`จุดคัดกรอง (${report.from} ถึง ${report.to}): ${screen.describe(report)}`);
+          });
+          await attempt('บันทึกผลจุดคัดกรอง', async () => persist());
+        }
+        let central = args.dryRun ? st.central : undefined;
+        if (Array.isArray(login.features) && login.features.includes('screen_report')) {
+          central = (login.sender_config || {}).screen_depcode || '';
+          await attempt('ส่งรายงานจุดคัดกรอง', async () => {
+            if (st.central !== central) {
+              st.central = central;
+              persist();
+            }
+            if (!st.report || st.sent) return;
+            await postJson(`${apiUrl}/service-time/save-screen-report`, bearer(token), { data: st.report });
+            st.sent = true;
+            persist();
+          });
+        }
+        const chosen = screen.planOf(st, central);
+        await attempt('บันทึกจุดคัดกรองที่ใช้', async () => {
+          if (state && applyScreen(state, screen.planKey(chosen, p.screen_dep), now) && chosen.codes.length) console.log(`จะส่งย้อนหลังใหม่ด้วยจุดคัดกรอง ${chosen.codes.join(', ')} ช่วงกลางคืน`);
+        });
+        return chosen;
+      }
       // ส่งย้อนหลังใช้เวลานานกว่าอายุ token จึงเข้าสู่ระบบใหม่เป็นระยะ
       const refreshToken = async () => {
         if (token && Date.now() - tokenAt > 30 * 60000) await signIn();
@@ -303,7 +356,11 @@ async function checkScreen(conn, q) {
   const cur = rows.find((r) => String(r.depcode) === q.screen_dep);
   if (cur && Number(cur.with_time)) console.log('depcode ที่ตั้งไว้มีเวลาคัดกรองที่ใช้ได้');
   else if (cur) console.log('depcode ที่ตั้งไว้มีคิว แต่ไม่มีเวลาเริ่มหรือเวลาเสร็จ (finish_datetime): จุดคัดกรองต้องกดรับและกดเสร็จคิวใน HOSxP');
-  else console.log('depcode ที่ตั้งไว้ไม่มีคิวเลย: เลือกแถวที่เป็นจุดคัดกรอง/ซักประวัติจากตาราง แล้วแก้ HOSXP_SCREEN_DEPCODE ใน sender/.env');
+  else {
+    console.log('depcode ที่ตั้งไว้ไม่มีคิวเลย: เลือกแถวที่เป็นจุดคัดกรอง/ซักประวัติจากตาราง แล้วแก้ HOSXP_SCREEN_DEPCODE ใน sender/.env');
+    const r = await screen.analyse(conn, q.screen_dep, Date.now());
+    console.log(`ตัวส่งหาเองจากคิว ${r.from} ถึง ${r.to}: ${screen.describe(r)}`);
+  }
 }
 
 async function checkSchema(conn, queries, q) {

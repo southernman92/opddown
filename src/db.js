@@ -105,6 +105,13 @@ CREATE TABLE IF NOT EXISTS visit_reject (
 );
 CREATE INDEX IF NOT EXISTS idx_reject_date ON visit_reject (visit_date, hospcode);
 
+-- ผลตรวจจุดคัดกรองล่าสุดจากตัวส่ง (ชื่อแผนกและจำนวนเท่านั้น)
+CREATE TABLE IF NOT EXISTS screen_report (
+  hospcode    VARCHAR(9) PRIMARY KEY,
+  report      TEXT NOT NULL,
+  lastupdate  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS submission_log (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   hospcode    VARCHAR(9),
@@ -140,6 +147,8 @@ function migrate(db) {
   // ประเภท รพ.: A = ศูนย์, S = ทั่วไป, F = ชุมชน (NULL = ยังไม่ระบุ)
   if (!cols.has('hosp_type')) db.exec('ALTER TABLE hospital ADD COLUMN hosp_type CHAR(1)');
   if (!cols.has('sender_seen_at')) db.exec('ALTER TABLE hospital ADD COLUMN sender_seen_at TIMESTAMP');
+  // จุดคัดกรองที่ สสจ. เลือกให้ตัวส่ง: NULL = ตัวส่งหาเอง, '-' = ไม่ใช้รหัสอื่นนอกจากที่ รพ. ตั้ง, 'a,b' = depcode
+  if (!cols.has('screen_depcode')) db.exec('ALTER TABLE hospital ADD COLUMN screen_depcode VARCHAR(120)');
   // ผลตรวจจากตัวส่ง: NULL = ตัวส่งรุ่นเดิมไม่ได้รายงาน, JSON เช่น {"SCR":"no_end"}
   const visitCols = db.prepare('PRAGMA table_info(opd_visit)').all().map((c) => c.name);
   if (!visitCols.includes('data_quality')) db.exec('ALTER TABLE opd_visit ADD COLUMN data_quality TEXT');

@@ -144,13 +144,16 @@ function chunkBySize(items, maxBytes = 4 * 1024 * 1024, maxRows = 1000) {
   return chunks;
 }
 
-/** เพิ่ม PE สำรอง (service_time) เฉพาะ vn ที่ยังไม่มี PE ที่ใช้ได้จาก ovst_service_time  (added = จำนวนที่เวลาใช้ได้จริง) */
-function mergeFallbackPe(stamps, fallback) {
+/** เพิ่มเวลาจากแหล่งสำรองเฉพาะ vn ที่ขั้นตอนนั้นยังไม่มีเวลาที่ใช้ได้  (added = จำนวนที่เวลาใช้ได้จริง) */
+function mergeFallback(stamps, fallback, stage) {
   const usable = (t) => stampProblem(toTime(t.time_start), toTime(t.time_end)) === null;
-  const hasPe = new Set(stamps.filter((t) => t.stage_code === 'PE' && usable(t)).map((t) => String(t.vn)));
-  const add = fallback.filter((t) => !hasPe.has(String(t.vn)));
+  const has = new Set(stamps.filter((t) => t.stage_code === stage && usable(t)).map((t) => String(t.vn)));
+  const add = fallback.filter((t) => !has.has(String(t.vn)));
   return { stamps: add.length ? stamps.concat(add) : stamps, added: add.filter(usable).length };
 }
+
+/** PE สำรองจาก service_time เมื่อไม่มีใน ovst_service_time */
+const mergeFallbackPe = (stamps, fallback) => mergeFallback(stamps, fallback, 'PE');
 
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
@@ -177,4 +180,4 @@ function backfillDates({ fy, from, to }, today) {
   return out;
 }
 
-module.exports = { backfillDates, parseSqlFile, buildPayload, chunkBySize, mergeFallbackPe };
+module.exports = { backfillDates, parseSqlFile, buildPayload, chunkBySize, mergeFallback, mergeFallbackPe, toTime, stampProblem };

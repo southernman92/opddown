@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { inWindow, openState, pendingDays, allowance, runBackfill, updateDue } = require('../sender/backfill');
+const { inWindow, openState, pendingDays, allowance, runBackfill, updateDue, applyScreen, RESEND } = require('../sender/backfill');
 
 const at = (s) => Date.parse(`${s}:00+07:00`);
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'opd-bf-'));
@@ -31,11 +31,30 @@ test('ส่งทุกวันตั้งแต่ 1 ต.ค. ถึงเ�
 test('เครื่องที่ส่งรอบ 1 ธ.ค. ครบแล้ว ส่งเพิ่มเฉพาะ ต.ค.-พ.ย.', async () => {
   const dir = tmp();
   const done = Array.from({ length: 24 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`);
-  const old = { firstSeen: 1, to: '2026-12-24', done, visits: 48, completedAt: 'x' };
+  const old = { firstSeen: 1, to: '2026-12-24', done, visits: 48, completedAt: 'x', resend: RESEND };
   fs.writeFileSync(path.join(dir, 'backfill.json'), JSON.stringify({ 'a|2026-12-01': old, 'b|2026-12-01': old }));
   const days = pendingDays(openState('a', NIGHT, dir));
   assert.deepStrictEqual([days.length, days[0], days[60]], [61, '2026-10-01', '2026-11-30']);
   assert.strictEqual(pendingDays(openState('c', NIGHT, dir)).length, 85);
+});
+
+test('รุ่นที่หาจุดคัดกรองเองส่งย้อนหลังใหม่ครั้งเดียว และส่งใหม่อีกเมื่อจุดคัดกรองเปลี่ยน เริ่มจากวันล่าสุด', async () => {
+  const dir = tmp();
+  const key = 'a|2026-10-01';
+  fs.writeFileSync(path.join(dir, 'backfill.json'), JSON.stringify({ [key]: { firstSeen: 1, to: '2026-12-20', done: ['2026-10-01'], visits: 9, completedAt: 'x' } }));
+  const sent = [];
+  const run = (st) => runBackfill(st, async (d) => { sent.push(d); return { ok: 1, fail: 0 }; }, { ...quiet, now: () => NIGHT });
+  const st = openState('a', NIGHT, dir);
+  assert.strictEqual(allowance(st, NIGHT), Infinity);
+  assert.strictEqual(allowance(st, at('2026-12-25T09:00')), 0); // เวลาราชการยังไม่ส่ง
+  assert.strictEqual(applyScreen(st, '002|auto|010', NIGHT), true);
+  await run(st);
+  assert.deepStrictEqual([sent.length, sent[0], sent[84]], [85, '2026-12-24', '2026-10-01']);
+  const again = openState('a', NIGHT, dir);
+  assert.strictEqual(applyScreen(again, '002|auto|010', NIGHT), false);
+  assert.strictEqual(pendingDays(again).length, 0);
+  assert.strictEqual(applyScreen(again, '002|central|011', NIGHT), true);
+  assert.strictEqual(pendingDays(openState('a', NIGHT, dir)).length, 85);
 });
 
 test('หยุดกลางคัน / พ้นช่วงเวลา แล้วทำต่อเฉพาะวันที่เหลือ', async () => {

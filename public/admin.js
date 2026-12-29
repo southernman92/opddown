@@ -61,6 +61,83 @@
     );
   }
 
+  const SCREEN_STATUS = {
+    configured: ['good', 'รหัสที่ รพ. ตั้งใช้ได้'],
+    auto: ['good', 'ตัวส่งพบจุดคัดกรองเอง'],
+    candidates: ['warn', 'ต้องเลือกแผนก'],
+    configured_no_time: ['bad', 'มีคิวแต่ไม่กดรับ/กดเสร็จ'],
+    no_queue: ['bad', 'รพ. ไม่ได้ใช้คิวแผนก'],
+    few_visits: ['warn', 'visit น้อย ยังสรุปไม่ได้'],
+  };
+
+  async function loadScreen(openCode) {
+    const { result } = await apiFetch('/api/admin/screen');
+    const using = (h) => {
+      if (h.screen_depcode === '-') return `${h.report ? h.report.configured : '-'} (ปิดการหาเอง)`;
+      if (h.screen_depcode) return `${h.screen_depcode} (สสจ. เลือก)`;
+      if (!h.report) return '-';
+      if (h.report.custom_sql) return 'ตาม SQL ของ รพ.';
+      return h.report.codes.length ? `${h.report.codes.join(', ')} (หาเอง)` : h.report.configured;
+    };
+    renderTable(document.getElementById('tbScreen'), [
+      { label: 'รหัส', key: 'hospcode' },
+      { label: 'โรงพยาบาล', key: 'hospname' },
+      { label: 'ผลตรวจ', render: (h) => {
+        const [cls, label] = h.report ? SCREEN_STATUS[h.report.status] : ['warn', 'รอตัวส่งรุ่นใหม่'];
+        return el('span', {}, el('span', { class: `pill ${cls}` }, label), h.report && h.report.custom_sql ? el('div', { class: 'muted' }, 'ใช้ SQL ของ รพ. เอง') : null);
+      } },
+      { label: 'รหัสที่ รพ. ตั้ง', render: (h) => (h.report ? h.report.configured : '-') },
+      { label: 'รหัสที่ใช้', render: using },
+      { label: 'มีเวลาคัดกรอง 7 วัน', num: true, render: (h) => (h.visits ? `${fmt((h.with_scr * 100) / h.visits)}% ของ ${fmt(h.visits)}` : '-') },
+      { label: '', render: (h) => el('button', { type: 'button', class: 'ghost', onclick: () => showScreen(h) }, 'ดูแผนก / เลือก') },
+    ], result);
+    const open = result.find((h) => h.hospcode === openCode);
+    if (open) showScreen(open);
+  }
+
+  function showScreen(h) {
+    const box = document.getElementById('screenDetail');
+    const deps = h.report ? h.report.departments : [];
+    const chosen = h.screen_depcode === '-' ? [] : h.screen_depcode.split(',').filter(Boolean);
+    const input = el('input', { value: chosen.join(','), placeholder: 'เช่น 010,011', style: 'width:200px', 'aria-label': 'depcode ที่เลือก' });
+    const msg = el('span', { class: 'muted', role: 'status' });
+    const save = async (value) => {
+      try {
+        await apiFetch(`/api/admin/hospitals/${encodeURIComponent(h.hospcode)}/screen`, { method: 'POST', body: { screen_depcode: value } });
+        await loadScreen(h.hospcode);
+      } catch (e) {
+        msg.textContent = e.message;
+      }
+    };
+    const toggle = (code, on) => {
+      const cur = input.value.split(',').map((x) => x.trim()).filter((x) => x && x !== code);
+      input.value = (on ? [...cur, code] : cur).join(',');
+    };
+    const table = el('table', {});
+    renderTable(table, [
+      { label: 'เลือก', render: (d) => el('input', { type: 'checkbox', checked: chosen.includes(d.depcode), 'aria-label': `เลือก ${d.depcode}`, onchange: (ev) => toggle(d.depcode, ev.target.checked) }) },
+      { label: 'depcode', key: 'depcode' },
+      { label: 'แผนก', render: (d) => el('span', {}, d.name || '-', ' ', d.screen_name ? el('span', { class: 'pill good' }, 'ชื่อเป็นจุดคัดกรอง') : null) },
+      { label: 'visit ที่มีคิว', num: true, render: (d) => fmt(d.visits) },
+      { label: 'เวลาครบ', num: true, render: (d) => fmt(d.usable) },
+      { label: 'เสร็จก่อนพบแพทย์', num: true, render: (d) => (d.pairs ? `${fmt((d.before * 100) / d.pairs)}%` : '-') },
+      { label: 'ใช้เวลา (มัธยฐาน)', num: true, render: (d) => (d.median_min === null ? '-' : `${fmt(d.median_min)} นาที`) },
+    ], deps);
+    const r = h.report;
+    box.replaceChildren(
+      el('h3', { style: 'margin:18px 0 4px' }, `${h.hospname} (${h.hospcode})`),
+      el('p', { class: 'desc' }, r ? `คิวของ ${thDate(r.from)} ถึง ${thDate(r.to)} · visit OPD ${fmt(r.visits)} · จุดคัดกรองที่ถูกต้องควรเสร็จก่อนพบแพทย์เกือบทุกราย` : 'ยังไม่มีผลตรวจ จะแสดงหลัง รพ. ได้ตัวส่งรุ่นใหม่ ถ้าทราบรหัสแล้วระบุได้เลย'),
+      deps.length ? el('div', { class: 'table-wrap' }, table) : '',
+      el('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px' },
+        el('label', {}, 'depcode ที่ใช้ ', input),
+        el('button', { type: 'button', onclick: () => (input.value.trim() ? save(input.value) : (msg.textContent = 'เลือกแผนกหรือพิมพ์ depcode ก่อน')) }, 'บันทึกรหัส'),
+        el('button', { type: 'button', class: 'ghost', onclick: () => save('') }, 'ให้ตัวส่งหาเอง'),
+        el('button', { type: 'button', class: 'ghost', onclick: () => save('-') }, 'ใช้เฉพาะรหัสที่ รพ. ตั้ง'), msg),
+      r && r.other.length ? el('details', { style: 'margin-top:10px' }, el('summary', {}, 'แหล่งเวลาอื่นใน HOSxP (จำนวน visit ยังไม่ได้นำมาใช้)'), el('p', { class: 'muted' }, r.other.map((o) => `${o.source} ${fmt(o.visits)}`).join(' · '))) : '',
+    );
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
   function fillForm(h) {
     hospForm.hospcode.value = h.hospcode;
     hospForm.hospname.value = h.hospname;
@@ -101,6 +178,7 @@
       ev.target.reset();
       showArea(true);
       loadHospitals();
+      loadScreen();
     } catch (e) {
       msg.textContent = e.message;
     }
@@ -129,6 +207,7 @@
 
   if (getToken()) {
     showArea(true);
+    loadScreen().catch(() => {});
     loadHospitals().catch(() => {
       sessionStorage.removeItem(TOKEN_KEY);
       showArea(false);
