@@ -188,6 +188,15 @@ gzip -c visits.json | curl -s -X POST http://localhost:3000/api/his/service-time
 npm test
 ```
 
+## จุดคัดกรอง (SCR) เมื่อรหัสที่ รพ. ตั้งไว้ไม่มีคิว
+
+- ตัวส่งวิเคราะห์ `opd_dep_queue` 14 วันล่าสุดคืนละครั้ง รหัสที่ตั้งไว้ใช้ได้ = ไม่เปลี่ยนอะไร
+- ใช้แผนกอื่นแทนเมื่อครบทุกข้อ: ชื่อเป็นจุดคัดกรอง/ซักประวัติ (ไม่ใช่ห้องตรวจ ห้องยา ER หรือคัดกรองโรค), มีเวลาครบ 30 visit ขึ้นไป,
+  เสร็จก่อนพบแพทย์จริงอย่างน้อย 80% และครอบคลุมอย่างน้อย 20% ของ visit OPD ไม่ครบ = ไม่ส่ง SCR แต่รายงานรายแผนกให้ สสจ.
+- สสจ. เลือกรหัสได้ที่ `/admin.html` ตัวส่งรับค่าตอน login (`sender_config.screen_depcode`) มีผลก่อนรหัสที่หาเอง และเติมเฉพาะ visit ที่ยังไม่มีเวลาคัดกรอง
+- จุดคัดกรองที่ใช้เปลี่ยน = ส่งย้อนหลังตั้งแต่ `BACKFILL_FROM` ใหม่เองช่วง 20:00-06:00 (`RESEND` ใน `sender/backfill.js` ใช้สั่งทุก รพ. พร้อมกัน)
+- รายงานมีเฉพาะชื่อแผนกและจำนวน ส่งเฉพาะปลายทางที่มี feature `screen_report` ระบบส่วนกลางไม่ได้รับ
+
 ## จำนวนแพทย์ที่ตรวจรักษาต่อชั่วโมง (provider type 01)
 
 กราฟรายชั่วโมงบน dashboard แสดงจำนวนแพทย์ที่ตรวจรักษาในแต่ละชั่วโมง นับจาก stage `PE` ที่ `reference_type = DR`
@@ -199,8 +208,7 @@ sender รุ่นใหม่ (`sender/hosxp-xe4.sql`) ส่ง `DR` เฉ�
 
 รพ. ที่ไม่บันทึก `ovst_service_time` (เช่น HOSxP v.3) ตัวส่งจะเติมเวลาพบแพทย์จาก `service_time.service5` (เริ่มตรวจ) – `service12` (ตรวจเสร็จ)
 และแพทย์จาก `ovst.doctor` ให้อัตโนมัติ เฉพาะ visit ที่ไม่มี PE จาก `ovst_service_time` (ตั้ง `HOSXP_PE_SOURCE=ovst_service_time` เพื่อปิด)
-ถ้า Dashboard แจ้งว่า รพ. "ไม่มีเวลาคัดกรอง" ให้หา depcode ของจุดคัดกรองจริงด้วย `node sender/send.js --check-screen --date YYYY-MM-DD`
-(อ่านอย่างเดียว) แล้วแก้ `HOSXP_SCREEN_DEPCODE` ใน `sender/.env`
+ถ้า `HOSXP_SCREEN_DEPCODE` ไม่มีคิวใน `opd_dep_queue` ตัวส่งจะหาจุดคัดกรองเอง (`sender/screen.js`) ดูหัวข้อ "จุดคัดกรอง" ในหน้าจัดการโรงพยาบาล
 ตรวจโครงสร้างฐานข้อมูลแบบอ่านอย่างเดียวด้วย `node sender/send.js --check-schema --date YYYY-MM-DD`
 
 API `GET /api/dashboard/summary` เพิ่มฟิลด์ `overall.doctors` และใน `by_hour[]`: `doctors`, `doctors_max`, `pe_visits`, `patients_per_doctor`

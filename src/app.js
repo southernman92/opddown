@@ -9,6 +9,7 @@ const { makeFiscal, HOSP_TYPES } = require('./fiscal');
 const { makeEr } = require('./er');
 const { makeQuality } = require('./quality');
 const { makeDoctors } = require('./doctors');
+const { makeScreen, parseSetting } = require('./screen');
 const ref = require('./reference');
 const { gitVersion } = require('./version');
 
@@ -25,6 +26,8 @@ function createApp(opts = {}) {
   const er = makeEr(db, { today: opts.today });
   const quality = makeQuality(db, { today: opts.today });
   const doctors = makeDoctors(db, { today: opts.today, holidaysExtra: opts.holidaysExtra });
+
+  const screen = makeScreen(db);
 
   const app = express();
   app.set('trust proxy', process.env.TRUST_PROXY || 'loopback');
@@ -75,7 +78,7 @@ function createApp(opts = {}) {
     const senderVersion = String(req.get('x-sender-version') || '').slice(0, 40);
     if (senderVersion) markSender.run(senderVersion, h.hospcode);
     const { token, exp } = auth.signToken({ role: 'hospital', hospcode: h.hospcode }, jwtSecret);
-    res.json({ status: 200, token, hospcode: h.hospcode, features: ['data_quality'], expire: new Date(exp * 1000).toISOString() });
+    res.json({ status: 200, token, hospcode: h.hospcode, features: ['data_quality', 'screen_report'], sender_config: { screen_depcode: h.screen_depcode || '' }, expire: new Date(exp * 1000).toISOString() });
   });
 
   his.get('/login/token-expire', requireToken(), (req, res) => {
@@ -118,6 +121,11 @@ function createApp(opts = {}) {
     if (!data) return fail(res, 400, 'ต้องส่ง data เป็น array ของ lib_opd_clinic');
     const rows = store.saveClinics(data, req.auth.hospcode);
     res.json({ status: 200, hospcode: req.auth.hospcode, result: { rows } });
+  });
+
+  his.post('/service-time/save-screen-report', requireToken('hospital'), json, (req, res) => {
+    if (!screen.saveReport(req.auth.hospcode, req.body && req.body.data)) return fail(res, 400, 'รูปแบบรายงานจุดคัดกรองไม่ถูกต้อง');
+    res.json({ status: 200, hospcode: req.auth.hospcode });
   });
 
   his.get('/reference', (req, res) => {
@@ -173,6 +181,14 @@ function createApp(opts = {}) {
     const { hash, salt } = auth.hashSecret(cred.secret_key);
     db.prepare('UPDATE hospital SET api_key=?, secret_hash=?, secret_salt=?, lastupdate=CURRENT_TIMESTAMP WHERE hospcode=?').run(cred.api_key, hash, salt, h.hospcode);
     res.json({ status: 200, hospcode: h.hospcode, ...cred, message: 'เก็บ secret_key ไว้อย่างปลอดภัย ระบบจะไม่แสดงซ้ำ' });
+  });
+
+  api.get('/admin/screen', admin, (req, res) => res.json({ status: 200, result: screen.overview() }));
+  api.post('/admin/hospitals/:hospcode/screen', admin, (req, res) => {
+    const value = parseSetting(req.body && req.body.screen_depcode);
+    if (value === undefined) return fail(res, 400, 'depcode ต้องเป็นตัวเลขหรือตัวอักษร คั่นด้วยจุลภาค ไม่เกิน 10 รหัส');
+    if (!screen.setCodes(req.params.hospcode, value)) return fail(res, 404, 'ไม่พบโรงพยาบาล');
+    res.json({ status: 200, hospcode: req.params.hospcode, screen_depcode: value });
   });
 
   api.get('/dashboard/summary', dashGuard, (req, res) => res.json({ status: 200, result: dash.summary(req.query, visitViewer(req)) }));
