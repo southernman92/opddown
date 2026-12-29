@@ -22,7 +22,12 @@ Web application สำหรับลดระยะเวลารอคอย�
 - `minute_usage` = `time_finished` − เวลาเริ่ม
   - เวลาเริ่ม = `time_regis`
   - ผู้ป่วยนัด (`service_type = 2`) ที่มาก่อนเวลานัด เริ่มนับที่ `time_appointment` (ตามหมายเหตุข้อ 2 ที่ให้ใช้ service_type ร่วมพิจารณา)
+- ผล Lab ที่ออก**หลังรับยาหรือชำระเงินครั้งสุดท้าย** (เช่น outlab) ไม่นับเป็นเวลา Lab และไม่ยืดเวลารวม (`splitLateLab` ใน `src/calc.js`)
+  - ใช้กับ Dashboard, ภาพรวมปีงบ, ER และคุณภาพข้อมูล · visit ที่ไม่มีทั้ง `DRUG` และ `CASH` ยังนับตามเดิม · ขั้นตอนอื่นหลังรับยา/ชำระเงินยังนับ
+  - `time_finished` และใบ Lab ที่ รพ. ส่งเก็บไว้ตามเดิม `minute_usage_detail` เพิ่ม `late_lab` (จำนวนใบที่ไม่นับ) และ `finished` (เวลาสิ้นสุดที่ใช้คำนวณ)
+  - เป็นเกณฑ์ของจังหวัด (ยืนยัน 29 ธ.ค. 2569) ไม่ใช่ของส่วนกลาง ตัวส่งยังส่งข้อมูลเดิมทุกใบ
 - `minute_usage_detail` = `{ start_basis, total, service, wait, stages: { SCR, PE, LAB, ... } }`
+  - `stages` แต่ละขั้นตอนที่มีหลายรายการ (Lab, X-ray, Consult, พบแพทย์ ฯลฯ) นับช่วงที่ซ้อนกันครั้งเดียว
   - `service` = ผลรวมช่วงเวลาของทุก stage (รวมช่วงที่ซ้อนกัน)
   - `wait` = `total − service` คือเวลาที่ผู้ป่วยรอระหว่างจุดบริการ — เป้าหมายหลักในการลดรอคอย
 - `consult` = จำนวน stage `CONS`, `investigation` = จำนวน stage `LAB`, `XRAY`, `PATHO`, `CYTO`
