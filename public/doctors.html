@@ -7,7 +7,7 @@
   <link rel="icon" type="image/png" href="/img/favicon.png">
   <link rel="stylesheet" href="/style.css">
 </head>
-<body>
+<body data-help="h">
   <header class="top">
     <a class="banner" href="/" style="background-image:url('/img/banner-blur.webp')">
       <img src="/img/banner.webp" srcset="/img/banner-1086.webp 1086w, /img/banner.webp 2172w" sizes="(max-width: 1100px) 100vw, 1100px"
@@ -52,13 +52,13 @@
     <div id="notes"></div>
 
     <section class="card gap">
-      <h2>สรุปรายโรงพยาบาล <span class="fy" id="monthName"></span></h2>
+      <h2 data-topic="h.summary">สรุปรายโรงพยาบาล <span class="fy" id="monthName"></span></h2>
       <p class="desc">ในเวลาราชการ = จันทร์–ศุกร์ 08:30–16:30 ที่ไม่ใช่วันหยุดราชการ นอกนั้นเป็นนอกเวลา · ค่าเฉลี่ยไม่รวมวันนี้ · คลิกแถวเพื่อไปที่ตารางรายวัน</p>
       <div class="table-wrap"><table id="tbSummary"></table></div>
     </section>
 
     <section class="card gap" id="remarkCard" hidden>
-      <h2>หมายเหตุ: โรงพยาบาลที่ไม่พบจำนวนแพทย์ และวิธีแก้ไข</h2>
+      <h2 data-topic="h.remark">หมายเหตุ: โรงพยาบาลที่ไม่พบจำนวนแพทย์ และวิธีแก้ไข</h2>
       <p class="desc">สาเหตุมาจากข้อมูลที่เซิร์ฟเวอร์ สสจ. ได้รับ · คำสั่งรันที่เครื่องตัวส่งของ รพ. ในโฟลเดอร์หลัก (Windows: C:\opddown, Linux: /opt/opddown)</p>
       <div id="remarks"></div>
     </section>
@@ -82,6 +82,7 @@
   <footer>ข้อมูลส่งจากระบบ HIS ของโรงพยาบาลผ่าน API มาตรฐาน MOPH HIS Connect (Service Time) · อ้างอิงแนวทางกองบริหารการสาธารณสุข 22 ธ.ค. 2569 (MOPH HIS Connect v3.11.5) · โครงสร้างข้อมูลและ API ตามเอกสารการพัฒนาลดรอคอย 15 ธ.ค. 2569</footer>
 
   <script src="/common.js"></script>
+  <script src="/explain.js"></script>
   <script src="/doctors.js"></script>
 </body>
 </html>

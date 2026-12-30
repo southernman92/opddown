@@ -1,5 +1,5 @@
 'use strict';
-/* global Chart, el, fmt, thDate, apiFetch, pctPill, minPill, renderTable */
+/* global helpBtn, Chart, el, fmt, thDate, apiFetch, pctPill, minPill, renderTable */
 (function () {
   const form = document.getElementById('filters');
   const charts = {};
@@ -49,18 +49,18 @@
   const monthName = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('th-TH', { month: 'short', year: '2-digit' });
   const dayName = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
 
-  function card(label, value, unit, hints, cls = '') {
+  function card(topic, label, value, unit, hints, cls = '') {
     return el(
       'div',
       { class: `kpi ${cls}` },
-      el('div', { class: 'label' }, label),
+      el('div', { class: 'label' }, label, ' ', helpBtn(topic)),
       el('div', { class: 'value' }, value, unit ? el('small', {}, unit) : null),
       hints.filter(Boolean).map((h) => (h instanceof Node ? h : el('div', { class: 'hint' }, h))),
     );
   }
 
   /** การ์ดเวลา: ค่าล่าสุดเป็นตัวหลัก พร้อม % เปลี่ยนแปลงจากปีงบก่อน (ถ้ามีข้อมูลเทียบ) */
-  function timeCard(r, key, label, showCount) {
+  function timeCard(topic, r, key, label, showCount) {
     const now = r.recent[key];
     const before = r.baseline[key];
     let delta;
@@ -75,7 +75,7 @@
       delta = el('div', {}, el('div', { class: `delta ${cls}` }, txt), el('div', { class: 'hint' }, `${fmt(before.avg, 1)} → ${fmt(now.avg, 1)} นาที`));
     }
     const count = showCount && (now.n || before.n) ? `จำนวน ${before.n ? `${fmt(before.n)} → ` : ''}${fmt(now.n)} ครั้ง` : null;
-    return card(label, fmt(now.avg, 1), 'นาที', [delta, count, before.avg !== null && now.avg !== null ? `${r.baseline.label} → ${r.recent.label}` : r.recent.label]);
+    return card(topic, label, fmt(now.avg, 1), 'นาที', [delta, count, before.avg !== null && now.avg !== null ? `${r.baseline.label} → ${r.recent.label}` : r.recent.label]);
   }
 
   function renderKpis(r) {
@@ -84,22 +84,22 @@
     const lb = r.baseline.longest_hour;
     const pct = r.sending.active ? (r.sending.hospitals * 100) / r.sending.active : null;
     document.getElementById('kpis').replaceChildren(
-      card('จำนวนครั้งบริการ', fmt(s.visits), 'ครั้ง', [s.label], 'accent'),
-      card('ข้อมูลครบถ้วน', fmt(s.pct_complete, 1), '%', [`${fmt(s.complete)} จาก ${fmt(s.visits)} ครั้ง · ${s.label}`]),
-      card('โรงพยาบาลที่ส่งข้อมูล', fmt(pct, 1), '%', [`${fmt(r.sending.hospitals)}/${fmt(r.sending.active)} แห่ง · ${s.label}`]),
-      card('ผ่านเป้าหมาย ≤ 120 นาที', fmt(s.pct_within, 1), '%', [s.label]),
-      card('ช่วงที่อยู่นานที่สุด', lh ? hourRange(lh.hour) : '-', lh ? 'น.' : '', [
+      card('f.visits', 'จำนวนครั้งบริการ', fmt(s.visits), 'ครั้ง', [s.label], 'accent'),
+      card('f.complete', 'ข้อมูลครบถ้วน', fmt(s.pct_complete, 1), '%', [`${fmt(s.complete)} จาก ${fmt(s.visits)} ครั้ง · ${s.label}`]),
+      card('f.sending', 'โรงพยาบาลที่ส่งข้อมูล', fmt(pct, 1), '%', [`${fmt(r.sending.hospitals)}/${fmt(r.sending.active)} แห่ง · ${s.label}`]),
+      card('f.within', 'ผ่านเป้าหมาย ≤ 120 นาที', fmt(s.pct_within, 1), '%', [s.label]),
+      card('f.longest', 'ช่วงที่อยู่นานที่สุด', lh ? hourRange(lh.hour) : '-', lh ? 'น.' : '', [
         lh ? `เฉลี่ย ${fmt(lh.avg, 1)} นาที · ${r.recent.label}` : `ไม่มีข้อมูล${r.recent.label}`,
         lb ? `${r.baseline.label}: ${hourRange(lb.hour)} น. (${fmt(lb.avg, 1)} นาที)` : null,
       ], 'small'),
-      timeCard(r, 'total', 'เวลารวมเฉลี่ย'),
-      timeCard(r, 'wait_scr', 'เวลารอคัดกรอง'),
-      timeCard(r, 'scr', 'เวลาคัดกรอง'),
-      timeCard(r, 'wait_doc', 'เวลารอพบแพทย์'),
-      timeCard(r, 'exam', 'เวลาแพทย์ตรวจ'),
-      timeCard(r, 'drug', 'เวลารับยา'),
-      timeCard(r, 'lab', 'เวลา Lab เฉลี่ย *', true),
-      timeCard(r, 'xray', 'เวลา X-ray เฉลี่ย *', true),
+      timeCard('f.total', r, 'total', 'เวลารวมเฉลี่ย'),
+      timeCard('f.waitScr', r, 'wait_scr', 'เวลารอคัดกรอง'),
+      timeCard('f.scr', r, 'scr', 'เวลาคัดกรอง'),
+      timeCard('f.waitDoc', r, 'wait_doc', 'เวลารอพบแพทย์'),
+      timeCard('f.exam', r, 'exam', 'เวลาแพทย์ตรวจ'),
+      timeCard('f.drug', r, 'drug', 'เวลารับยา'),
+      timeCard('f.lab', r, 'lab', 'เวลา Lab เฉลี่ย *', true),
+      timeCard('f.xray', r, 'xray', 'เวลา X-ray เฉลี่ย *', true),
     );
   }
 

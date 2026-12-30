@@ -1,5 +1,5 @@
 'use strict';
-/* global el, fmt, todayISO, apiFetch, renderTable */
+/* global helpBtn, el, fmt, todayISO, apiFetch, renderTable */
 (function () {
   const form = document.getElementById('filters');
   const byId = (id) => document.getElementById(id);
@@ -83,7 +83,7 @@
     const notes = [];
     if (h.missing_days.length) notes.push(`มี visit แต่ไม่พบแพทย์ทั้งวัน: วันที่ ${h.missing_days.map(dayNo).join(', ')} ถ้าวันนั้นมีแพทย์ตรวจจริง ให้ตรวจว่ามีการบันทึกเวลาตรวจใน HOSxP`);
     if (h.long_exams) notes.push(`มี ${fmt(h.long_exams)} รายการตรวจที่ยาวเกิน 4 ชั่วโมง อาจลืมจบการตรวจ ทำให้จำนวนแพทย์ช่วงหลัง โดยเฉพาะนอกเวลา สูงกว่าจริง`);
-    return el('section', { class: 'card gap hosp', id: `h${h.hospcode}` }, el('h2', {}, `${h.hospcode} ${h.hospname} `, el('span', { class: 'fy' }, monthName(r.filter.month))),
+    return el('section', { class: 'card gap hosp', id: `h${h.hospcode}` }, el('h2', {}, `${h.hospcode} ${h.hospname} `, el('span', { class: 'fy' }, monthName(r.filter.month)), ' ', helpBtn('h.daily')),
       el('p', { class: 'desc' }, 'จำนวนแพทย์ในแต่ละช่วง หัวตารางคือเวลาเริ่มช่วง · ', el('span', { class: 'key in' }), ' ในเวลา ', el('span', { class: 'key out' }), ' นอกเวลาและวันหยุด · สีเข้ม = แพทย์มาก'),
       notes.map((n) => el('div', { class: 'notice' }, n)),
       el('div', { class: 'table-wrap doctors' }, el('table', { class: 'heat' }, head, body, foot)));

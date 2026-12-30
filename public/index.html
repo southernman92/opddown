@@ -7,7 +7,7 @@
   <link rel="icon" type="image/png" href="/img/favicon.png">
   <link rel="stylesheet" href="/style.css">
 </head>
-<body>
+<body data-help="d">
   <header class="top">
     <a class="banner" href="/" style="background-image:url('/img/banner-blur.webp')">
       <img src="/img/banner.webp" srcset="/img/banner-1086.webp 1086w, /img/banner.webp 2172w" sizes="(max-width: 1100px) 100vw, 1100px"
@@ -75,54 +75,54 @@
 
     <section class="grid">
       <div class="card span-7">
-        <h2>ระยะเวลาเฉลี่ยรายโรงพยาบาล</h2>
+        <h2 data-topic="d.hosp">ระยะเวลาเฉลี่ยรายโรงพยาบาล</h2>
         <p class="desc">ตั้งแต่ลงทะเบียน (หรือเวลานัด) ถึงสิ้นสุดบริการ · เส้นประ = เป้าหมาย · สี: เขียว ≤ 60 · เหลือง 61–90 · ส้ม 91–120 · แดง &gt; 120 นาที (ปรับตามเป้าหมายที่เลือก)</p>
         <div class="chart-box tall"><canvas id="chHosp"></canvas></div>
         <div id="hospWhy" class="why" hidden></div>
       </div>
       <div class="card span-5">
-        <h2>เวลาเฉลี่ยแยกขั้นตอน (Stage)</h2>
+        <h2 data-topic="d.stage">เวลาเฉลี่ยแยกขั้นตอน (Stage)</h2>
         <p class="desc">เฉลี่ยต่อ visit ที่ผ่านขั้นตอนนั้น · ขั้นตอนเดียวกันที่มีหลายรายการ นับช่วงที่ซ้อนกันครั้งเดียว · ผล Lab ที่ออกหลังรับยาหรือชำระเงินครั้งสุดท้าย (เช่น outlab) ไม่นับเป็นเวลา Lab และไม่ยืดเวลารวม · "รอคอยระหว่างขั้นตอน" = เวลาที่ไม่มีบันทึก stage</p>
         <div class="chart-box tall"><canvas id="chStage"></canvas></div>
         <div id="stageNote" class="why" hidden></div>
       </div>
       <div class="card span-6">
-        <h2>แนวโน้มรายวัน</h2>
+        <h2 data-topic="d.day">แนวโน้มรายวัน</h2>
         <p class="desc">เวลาเฉลี่ย (นาที) และร้อยละที่ผ่านเป้าหมาย</p>
         <div class="chart-box"><canvas id="chDay"></canvas></div>
       </div>
       <div class="card span-6">
-        <h2>จำนวนผู้ป่วย เวลาเฉลี่ย และจำนวนแพทย์ตามชั่วโมง</h2>
+        <h2 data-topic="d.hour">จำนวนผู้ป่วย เวลาเฉลี่ย และจำนวนแพทย์ตามชั่วโมง</h2>
         <p class="desc">ผู้ป่วยนับตามชั่วโมงที่ลงทะเบียน · แพทย์ (provider type 01) นับตามชั่วโมงที่ตรวจรักษา (stage PE) หลายวันแสดงค่าเฉลี่ยต่อวัน · <a href="/doctors.html">รายงานรายวัน แยกในเวลา/นอกเวลาราชการ</a></p>
         <div class="chart-box"><canvas id="chHour"></canvas></div>
       </div>
 
       <div class="card span-12">
-        <h2>สรุปรายโรงพยาบาล</h2>
+        <h2 data-topic="d.tbHosp">สรุปรายโรงพยาบาล</h2>
         <p class="desc">คลิกแถวเพื่อดูเฉพาะโรงพยาบาลนั้น</p>
         <div class="table-wrap"><table id="tbHosp"></table></div>
       </div>
 
       <div class="card span-4">
-        <h2>แยกตามระดับ Triage</h2>
+        <h2 data-topic="d.triage">แยกตามระดับ Triage</h2>
         <div class="table-wrap"><table id="tbTriage"></table></div>
       </div>
       <div class="card span-4">
-        <h2>แยกตามประเภทบริการ</h2>
+        <h2 data-topic="d.serviceType">แยกตามประเภทบริการ</h2>
         <div class="table-wrap"><table id="tbService"></table></div>
       </div>
       <div class="card span-4">
-        <h2>แยกตามประเภทห้องตรวจ</h2>
+        <h2 data-topic="d.clinicType">แยกตามประเภทห้องตรวจ</h2>
         <div class="table-wrap"><table id="tbClinicType"></table></div>
       </div>
 
       <div class="card span-12">
-        <h2>ห้องตรวจที่ใช้เวลาเฉลี่ยนานที่สุด</h2>
+        <h2 data-topic="d.clinic">ห้องตรวจที่ใช้เวลาเฉลี่ยนานที่สุด</h2>
         <div class="table-wrap"><table id="tbClinic"></table></div>
       </div>
 
       <div class="card span-12">
-        <h2>Visit ที่ใช้เวลานานที่สุด 20 อันดับ</h2>
+        <h2 data-topic="d.longest">Visit ที่ใช้เวลานานที่สุด 20 อันดับ</h2>
         <p class="desc">คลิกเพื่อดู Timeline รายขั้นตอนและหาจุดคอขวด</p>
         <div class="table-wrap"><table id="tbLongest"></table></div>
         <div class="notice" id="longestLogin" hidden>ข้อมูลราย visit ต้องเข้าสู่ระบบ — ผู้ดูแล สสจ. ที่หน้า <a href="/admin.html">จัดการโรงพยาบาล</a> · โรงพยาบาลที่หน้า <a href="/quality.html#listCard">คุณภาพข้อมูล</a> (เห็นเฉพาะข้อมูลของตนเอง)</div>
@@ -131,7 +131,7 @@
   </main>
 
   <dialog id="dlgVisit">
-    <div class="head"><h3 id="dlgTitle">รายละเอียด Visit</h3><button type="button" class="ghost" id="dlgClose">ปิด</button></div>
+    <div class="head"><h3><span id="dlgTitle">รายละเอียด Visit</span><span data-topic="d.visit"></span></h3><button type="button" class="ghost" id="dlgClose">ปิด</button></div>
     <div class="body" id="dlgBody"></div>
   </dialog>
 
@@ -139,6 +139,7 @@
 
   <script src="/vendor/chart.umd.min.js"></script>
   <script src="/common.js"></script>
+  <script src="/explain.js"></script>
   <script src="/dashboard.js"></script>
 </body>
 </html>
