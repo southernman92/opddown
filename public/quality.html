@@ -7,7 +7,7 @@
   <link rel="icon" type="image/png" href="/img/favicon.png">
   <link rel="stylesheet" href="/style.css">
 </head>
-<body>
+<body data-help="q">
   <header class="top">
     <a class="banner" href="/" style="background-image:url('/img/banner-blur.webp')">
       <img src="/img/banner.webp" srcset="/img/banner-1086.webp 1086w, /img/banner.webp 2172w" sizes="(max-width: 1100px) 100vw, 1100px"
@@ -46,29 +46,29 @@
     <section class="kpis" id="kpis"></section>
 
     <section class="card gap" id="hintCard" hidden>
-      <h2>ตรวจเรื่องนี้ก่อนไล่แก้ราย visit</h2>
+      <h2 data-topic="q.hints">ตรวจเรื่องนี้ก่อนไล่แก้ราย visit</h2>
       <p class="desc">ข้อมูลที่ขาดพร้อมกันทั้ง รพ. มักเกิดจากการตั้งค่าหรือรุ่นของ HIS ไม่ใช่เจ้าหน้าที่ไม่บันทึก</p>
       <div id="hints"></div>
     </section>
 
     <section class="grid">
       <div class="card span-12">
-        <h2>ขาดหรือผิดที่ส่วนไหน</h2>
+        <h2 data-topic="q.issue">ขาดหรือผิดที่ส่วนไหน</h2>
         <p class="desc">1 visit มีได้หลายปัญหา · คลิกแถวเพื่อดูรายการ visit ของปัญหานั้น</p>
         <div class="table-wrap" style="max-height:none"><table id="tbIssue" class="wrap"></table></div>
       </div>
       <div class="card span-12">
-        <h2>รายโรงพยาบาล</h2>
+        <h2 data-topic="q.hosp">รายโรงพยาบาล</h2>
         <p class="desc">จำนวน visit ที่มีปัญหาในแต่ละส่วน · คลิกแถวเพื่อดูเฉพาะโรงพยาบาลนั้น</p>
         <div class="table-wrap"><table id="tbHosp"></table></div>
       </div>
       <div class="card span-12">
-        <h2>รายห้องตรวจ</h2>
+        <h2 data-topic="q.clinic">รายห้องตรวจ</h2>
         <p class="desc">50 ห้องที่มี visit ต้องแก้มากที่สุด · คลิกแถวเพื่อดูรายการ visit ของห้องนั้น</p>
         <div class="table-wrap"><table id="tbClinic"></table></div>
       </div>
       <div class="card span-12" id="listCard">
-        <h2>รายการ visit ที่ต้องแก้</h2>
+        <h2 data-topic="q.list">รายการ visit ที่ต้องแก้</h2>
         <p class="desc">ค้นใน HOSxP ด้วย VN · ต้องเข้าสู่ระบบ โรงพยาบาลเห็นเฉพาะข้อมูลของตนเอง</p>
         <form id="hospLogin" class="filters plain" autocomplete="off">
           <label>API Key ของ รพ. <input name="api_key" required spellcheck="false"></label>
@@ -107,6 +107,7 @@
   <footer>ข้อมูลส่งจากระบบ HIS ของโรงพยาบาล · เกณฑ์ข้อมูลครบถ้วนเดียวกับ Dashboard OPD · รายการที่ต้องแก้เป็นเกณฑ์ของระบบจังหวัด</footer>
 
   <script src="/common.js"></script>
+  <script src="/explain.js"></script>
   <script src="/quality.js"></script>
 </body>
 </html>

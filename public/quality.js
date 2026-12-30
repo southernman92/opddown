@@ -1,5 +1,5 @@
 'use strict';
-/* global el, fmt, thDate, pctPill, renderTable, getToken, hospSession, HOSP_KEY */
+/* global helpBtn, el, fmt, thDate, pctPill, renderTable, getToken, hospSession, HOSP_KEY */
 (function () {
   const PAGE = 50;
   const $ = (id) => document.getElementById(id);
@@ -36,13 +36,13 @@
   function renderOverview(r) {
     const o = r.overall;
     catalog = r.catalog;
-    const kpi = (label, value, unit, hint, cls = '') =>
-      el('div', { class: `kpi ${cls}` }, el('div', { class: 'label' }, label), el('div', { class: 'value' }, value, unit ? el('small', {}, unit) : null), el('div', { class: 'hint' }, hint));
+    const kpi = (topic, label, value, unit, hint, cls = '') =>
+      el('div', { class: `kpi ${cls}` }, el('div', { class: 'label' }, label, ' ', helpBtn(topic)), el('div', { class: 'value' }, value, unit ? el('small', {}, unit) : null), el('div', { class: 'hint' }, hint));
     $('kpis').replaceChildren(
-      kpi('Visit ที่ตรวจ', fmt(o.visits), 'visit', `${thDate(r.filter.date_from)} – ${thDate(r.filter.date_to)}`),
-      kpi('ต้องแก้', fmt(o.fix), 'visit', `${fmt(o.pct_fix, 1)}% ของทั้งหมด`, 'accent'),
-      kpi('ควรตรวจสอบเพิ่ม', fmt(o.check_only), 'visit', 'ไม่มีข้อที่ต้องแก้ แต่มีจุดผิดสังเกต'),
-      kpi('เวลาครบถ้วน (OPD)', fmt(o.pct_complete, 1), '%', `ฐาน ${fmt(o.kpi_visits)} visit ไม่รวม ER`),
+      kpi('q.visits', 'Visit ที่ตรวจ', fmt(o.visits), 'visit', `${thDate(r.filter.date_from)} – ${thDate(r.filter.date_to)}`),
+      kpi('q.fix', 'ต้องแก้', fmt(o.fix), 'visit', `${fmt(o.pct_fix, 1)}% ของทั้งหมด`, 'accent'),
+      kpi('q.check', 'ควรตรวจสอบเพิ่ม', fmt(o.check_only), 'visit', 'ไม่มีข้อที่ต้องแก้ แต่มีจุดผิดสังเกต'),
+      kpi('q.complete', 'เวลาครบถ้วน (OPD)', fmt(o.pct_complete, 1), '%', `ฐาน ${fmt(o.kpi_visits)} visit ไม่รวม ER / Telemedicine`),
     );
 
     const withHints = r.by_hospital.filter((h) => h.hints.length);

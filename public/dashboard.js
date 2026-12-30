@@ -1,5 +1,5 @@
 'use strict';
-/* global Chart, el, fmt, thDate, todayISO, apiFetch, pctPill, minPill, minBand, renderTable */
+/* global helpBtn, Chart, el, fmt, thDate, todayISO, apiFetch, pctPill, minPill, minBand, renderTable */
 (function () {
   const form = document.getElementById('filters');
   const charts = {};
@@ -32,17 +32,17 @@
 
   function renderKpis(o, target) {
     const box = document.getElementById('kpis');
-    const kpi = (label, value, unit, hint, accent) =>
-      el('div', { class: `kpi${accent ? ' accent' : ''}` }, el('div', { class: 'label' }, label), el('div', { class: 'value' }, value, unit ? el('small', {}, unit) : null), hint ? el('div', { class: 'hint' }, hint) : null);
+    const kpi = (topic, label, value, unit, hint, accent) =>
+      el('div', { class: `kpi${accent ? ' accent' : ''}` }, el('div', { class: 'label' }, label, ' ', helpBtn(topic)), el('div', { class: 'value' }, value, unit ? el('small', {}, unit) : null), hint ? el('div', { class: 'hint' }, hint) : null);
     box.replaceChildren(
-      kpi('จำนวน Visit', fmt(o.visits), 'ครั้ง', 'นับทุก visit ที่ส่งมา'),
-      kpi('ข้อมูลครบถ้วน', fmt(o.pct_complete, 1), '%', `${fmt(o.complete)} จาก ${fmt(o.visits)} ครั้ง มีเวลาคัดกรองและพบแพทย์`),
-      kpi(`ผ่านเป้าหมาย ≤ ${target} นาที`, o.pct_within === null ? '-' : fmt(o.pct_within, 1), '%', `${fmt(o.within_target)} จาก ${fmt(o.measured)} visit`, true),
-      kpi('เวลาเฉลี่ย', fmt(o.avg, 1), 'นาที', `มัธยฐาน ${fmt(o.median, 0)} · P90 ${fmt(o.p90, 0)} นาที`),
-      kpi('เวลารับบริการจริง (เฉลี่ย)', fmt(o.avg_service, 1), 'นาที', 'ผลรวมช่วงเวลาที่มีบันทึก stage'),
-      kpi('เวลารอคอยระหว่างขั้นตอน', fmt(o.avg_wait, 1), 'นาที', 'โอกาสลดรอคอยมากที่สุด'),
-      kpi('แพทย์ที่ตรวจรักษา', fmt(o.doctors || 0), 'คน', 'provider type 01 (นับไม่ซ้ำ)'),
-      kpi('ส่งตรวจ Lab/X-ray', o.visits ? fmt((o.with_investigation * 100) / o.visits, 1) : '-', '%', `Consult ${fmt(o.with_consult)} visit`),
+      kpi('d.visits', 'จำนวน Visit', fmt(o.visits), 'ครั้ง', form.kpi_only.checked ? 'นับทุก visit ที่ส่งมา ไม่รวม ER / Telemedicine' : 'นับทุก visit ที่ส่งมา'),
+      kpi('d.complete', 'ข้อมูลครบถ้วน', fmt(o.pct_complete, 1), '%', `${fmt(o.complete)} จาก ${fmt(o.visits)} ครั้ง มีเวลาคัดกรองและพบแพทย์`),
+      kpi('d.within', `ผ่านเป้าหมาย ≤ ${target} นาที`, o.pct_within === null ? '-' : fmt(o.pct_within, 1), '%', `${fmt(o.within_target)} จาก ${fmt(o.measured)} visit`, true),
+      kpi('d.avg', 'เวลาเฉลี่ย', fmt(o.avg, 1), 'นาที', `มัธยฐาน ${fmt(o.median, 0)} · P90 ${fmt(o.p90, 0)} นาที`),
+      kpi('d.service', 'เวลารับบริการจริง (เฉลี่ย)', fmt(o.avg_service, 1), 'นาที', 'ผลรวมช่วงเวลาที่มีบันทึก stage'),
+      kpi('d.wait', 'เวลารอคอยระหว่างขั้นตอน', fmt(o.avg_wait, 1), 'นาที', 'รวมเวลาที่ไม่มีบันทึกขั้นตอน'),
+      kpi('d.doctors', 'แพทย์ที่ตรวจรักษา', fmt(o.doctors || 0), 'คน', 'provider type 01 (นับไม่ซ้ำ)'),
+      kpi('d.lab', 'ส่งตรวจ Lab/X-ray', o.visits ? fmt((o.with_investigation * 100) / o.visits, 1) : '-', '%', `Consult ${fmt(o.with_consult)} visit`),
     );
   }
 

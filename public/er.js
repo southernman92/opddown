@@ -1,5 +1,5 @@
 'use strict';
-/* global Chart, el, fmt, todayISO, apiFetch, pctPill, renderTable */
+/* global helpBtn, Chart, el, fmt, todayISO, apiFetch, pctPill, renderTable */
 (function () {
   const form = document.getElementById('filters');
   const charts = {};
@@ -48,7 +48,7 @@
     else box.append(el('div', { class: 'nodata' }, 'ยังไม่มีข้อมูลในช่วงที่เลือก'));
   }
 
-  function segBox(title, sub, m, cls = '') {
+  function segBox(topic, title, sub, m, cls = '') {
     const tone = m.avg === null ? '' : m.avg <= m.target ? 'good' : 'bad';
     return el(
       'div',
@@ -57,7 +57,7 @@
       el(
         'div',
         {},
-        el('b', {}, title),
+        el('b', {}, title, ' ', helpBtn(topic)),
         el('div', { class: 'hint' }, sub),
         el('div', { class: `avg ${tone}` }, m.avg === null ? 'ยังไม่มีข้อมูล' : `เฉลี่ย ${fmt(m.avg, 1)} นาที`),
         el('div', { class: 'hint' }, m.n ? `ได้ตามเป้า ${fmt(m.pct_within, 1)}% · ฐาน ${fmt(m.n)} ราย` : 'รพ. ยังไม่ส่งเวลาช่วงนี้'),
@@ -67,24 +67,24 @@
 
   function renderSummary(o) {
     document.getElementById('axis').replaceChildren(
-      segBox('เข้าประตู ER → แพทย์ตรวจ', 'รอคัดกรอง + รอตรวจ', o.door),
-      segBox('ตรวจ → ตรวจเสร็จ', 'รวมรอ Lab / X-ray', o.exam),
-      segBox('ตรวจเสร็จ → ออกจาก ER', 'ถึงขั้นตอนสุดท้ายที่บันทึก', o.leave),
-      segBox('รวมทั้งหมด', 'เข้าประตู ER → ออกจาก ER', o.total, 'sum'),
+      segBox('e.door', 'เข้าประตู ER → แพทย์ตรวจ', 'รอคัดกรอง + รอตรวจ', o.door),
+      segBox('e.exam', 'ตรวจ → ตรวจเสร็จ', 'รวมรอ Lab / X-ray', o.exam),
+      segBox('e.leave', 'ตรวจเสร็จ → ออกจาก ER', 'ถึงขั้นตอนสุดท้ายที่บันทึก', o.leave),
+      segBox('e.total', 'รวมทั้งหมด', 'เข้าประตู ER → ออกจาก ER', o.total, 'sum'),
     );
-    const kpi = (label, value, unit, hint) =>
-      el('div', { class: 'kpi' }, el('div', { class: 'label' }, label), el('div', { class: 'value' }, value, unit ? el('small', {}, unit) : null), el('div', { class: 'hint' }, hint));
-    const step = (label, m) => kpi(label, fmt(m.avg, 1), 'นาที', `ฐาน ${fmt(m.n)} ราย`);
+    const kpi = (topic, label, value, unit, hint) =>
+      el('div', { class: 'kpi' }, el('div', { class: 'label' }, label, ' ', helpBtn(topic)), el('div', { class: 'value' }, value, unit ? el('small', {}, unit) : null), el('div', { class: 'hint' }, hint));
+    const step = (topic, label, m) => kpi(topic, label, fmt(m.avg, 1), 'นาที', `ฐาน ${fmt(m.n)} ราย`);
     const a = o.admit;
     document.getElementById('kpis').replaceChildren(
-      kpi('ผู้ป่วย ER', fmt(o.visits), 'ราย', `${fmt(o.hospitals)} โรงพยาบาล`),
-      step('รอคัดกรอง', o.wait_scr),
-      step('รอตรวจ (หลังคัดกรอง)', o.wait_exam),
-      step('Lab', o.lab),
-      step('X-ray', o.xray),
-      kpi('Admit', fmt(a.pct, 1), '%', `${fmt(a.visits)} ราย`),
-      kpi('เวลาอยู่ใน ER (ผู้ป่วย Admit)', fmt(a.avg, 1), 'นาที', a.n ? `ภายใน 120 นาที ${fmt(a.pct_within, 1)}% · ฐาน ${fmt(a.n)} ราย` : 'ยังไม่มีข้อมูล'),
-      kpi('ช่วงผู้ป่วยมากที่สุด', o.peak_hour ? hh(o.peak_hour.hour) : '-', o.peak_hour ? 'น.' : '', o.peak_hour ? `${fmt(o.peak_hour.visits)} ราย` : ''),
+      kpi('e.visits', 'ผู้ป่วย ER', fmt(o.visits), 'ราย', `${fmt(o.hospitals)} โรงพยาบาล`),
+      step('e.waitScr', 'รอคัดกรอง', o.wait_scr),
+      step('e.waitExam', 'รอตรวจ (หลังคัดกรอง)', o.wait_exam),
+      step('e.lab', 'Lab', o.lab),
+      step('e.xray', 'X-ray', o.xray),
+      kpi('e.admit', 'Admit', fmt(a.pct, 1), '%', `${fmt(a.visits)} ราย`),
+      kpi('e.admitTime', 'เวลาอยู่ใน ER (ผู้ป่วย Admit)', fmt(a.avg, 1), 'นาที', a.n ? `ภายใน 120 นาที ${fmt(a.pct_within, 1)}% · ฐาน ${fmt(a.n)} ราย` : 'ยังไม่มีข้อมูล'),
+      kpi('e.peak', 'ช่วงผู้ป่วยมากที่สุด', o.peak_hour ? hh(o.peak_hour.hour) : '-', o.peak_hour ? 'น.' : '', o.peak_hour ? `${fmt(o.peak_hour.visits)} ราย` : ''),
     );
     const miss = o.visits - o.with_arrival;
     document.getElementById('notes').replaceChildren(
