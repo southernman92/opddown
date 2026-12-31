@@ -71,6 +71,20 @@ sudo bash /opt/opddown/app/scripts/update-server.sh   # สำรอง DB -> gi
 
 หน้า `/admin.html` แสดงเวอร์ชันเซิร์ฟเวอร์ และคอลัมน์ "เวอร์ชัน sender" ของแต่ละ รพ. (สีเหลือง = รพ. ยังไม่ได้อัปเดต)
 
+### ปิดปรับปรุงเว็บ
+
+```bash
+sudo bash /opt/opddown/app/scripts/maintenance.sh on       # คนทั่วไปเห็น "ปิดปรับปรุง" ทุกหน้า
+sudo bash /opt/opddown/app/scripts/maintenance.sh off      # กลับมาใช้งานปกติ
+sudo bash /opt/opddown/app/scripts/maintenance.sh status   # ดูสถานะ
+```
+
+มีผลทันทีไม่ต้อง restart และคงอยู่หลังอัปเดตหรือ restart จนกว่าจะสั่ง `off`
+
+- คนทั่วไปเปิดหน้าใดก็เห็นหน้าปิดปรับปรุง และ API ของ Dashboard ตอบ 503
+- ผู้ดูแลเข้าสู่ระบบที่ `/admin.html` แล้วใช้งานได้ทุกหน้า จน token หมดอายุ (`TOKEN_TTL_SEC` ค่าเริ่มต้น 8 ชั่วโมง) หรือออกจากระบบ
+- รพ. ส่งข้อมูลเข้า `/api/his` ได้ตามปกติ
+
 ### ขั้นตอนเปิดใช้งานให้โรงพยาบาล
 
 1. ผู้ดูแลเข้าหน้า `/admin.html` → เพิ่มโรงพยาบาล (hospcode, ชื่อ, อำเภอ)

@@ -202,6 +202,7 @@
 
   document.getElementById('logout').addEventListener('click', () => {
     sessionStorage.removeItem(TOKEN_KEY);
+    fetch('/api/admin/logout', { method: 'POST' }).catch(() => {});
     showArea(false);
   });
 

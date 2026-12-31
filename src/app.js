@@ -1,4 +1,5 @@
 'use strict';
+const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const { openDb } = require('./db');
@@ -136,6 +137,38 @@ function createApp(opts = {}) {
   app.use('/api/his', his);
 
   // ---------------------------------------------------------------------------
+  // ปิดปรับปรุง: เปิด/ปิดด้วย scripts/maintenance.sh (มีไฟล์ = ปิดปรับปรุง) มีผลทันทีไม่ต้อง restart
+  // คนทั่วไปเห็นหน้าปิดปรับปรุงทุกหน้าและเรียกข้อมูลไม่ได้ ผู้ดูแลเข้าสู่ระบบที่ /admin.html แล้วใช้ได้ทั้งเว็บ
+  // /api/his อยู่ก่อนด่านนี้ รพ. จึงส่งข้อมูลได้ตามปกติ
+  // ---------------------------------------------------------------------------
+  const publicDir = path.join(__dirname, '..', 'public');
+  const maintenanceFile = opts.maintenanceFile || path.join(__dirname, '..', 'data', 'maintenance.on');
+  const ADMIN_COOKIE = 'opd_admin'; // ใช้ผ่านด่านนี้เท่านั้น (เปิดหน้าเว็บตรง ๆ ส่ง Bearer ไม่ได้) สิทธิ์อื่นยังใช้ Bearer
+  const OPEN_PATHS = /^\/(admin\.html|admin\.js|common\.js|style\.css|img\/[\w-]+\.\w+|api\/health|api\/admin\/(login|logout))$/;
+  const cookieOpts = (req) => ({ httpOnly: true, sameSite: 'strict', secure: req.secure, path: '/' });
+  const setAdminCookie = (req, res, token, exp) => res.cookie(ADMIN_COOKIE, token, { ...cookieOpts(req), expires: new Date(exp * 1000) });
+  const adminToken = (tok) => {
+    const body = auth.verifyToken(tok, jwtSecret);
+    return body && body.role === 'admin' && !isRevoked.get(body.jti) ? body : null;
+  };
+
+  function maintenanceGate(req, res, next) {
+    if (!fs.existsSync(maintenanceFile) || OPEN_PATHS.test(req.path)) return next();
+    const cookie = (req.get('cookie') || '').split(/;\s*/).find((c) => c.startsWith(`${ADMIN_COOKIE}=`));
+    if (cookie && adminToken(cookie.slice(ADMIN_COOKIE.length + 1))) return next();
+    const tok = auth.bearer(req);
+    const body = adminToken(tok);
+    if (body) {
+      // เข้าสู่ระบบไว้ก่อนมี cookie: ออกให้ตอนนี้ เพื่อให้เปิดหน้าอื่นได้โดยไม่ต้องเข้าสู่ระบบใหม่
+      setAdminCookie(req, res, tok, body.exp);
+      return next();
+    }
+    res.set('Cache-Control', 'no-store');
+    if (/^\/api(\/|$)/i.test(req.path)) return fail(res, 503, 'ปิดปรับปรุงระบบ');
+    res.status(503).sendFile(path.join(publicDir, 'maintenance.html'), { cacheControl: false, etag: false, lastModified: false });
+  }
+
+  // ---------------------------------------------------------------------------
   // Admin & Dashboard API
   // ---------------------------------------------------------------------------
   const api = express.Router();
@@ -148,7 +181,13 @@ function createApp(opts = {}) {
     const b = Buffer.from(adminPassword);
     if (a.length !== b.length || !require('crypto').timingSafeEqual(a, b)) return fail(res, 401, 'รหัสผ่านไม่ถูกต้อง');
     const { token, exp } = auth.signToken({ role: 'admin' }, jwtSecret);
+    setAdminCookie(req, res, token, exp);
     res.json({ status: 200, token, expire: new Date(exp * 1000).toISOString() });
+  });
+
+  api.post('/admin/logout', (req, res) => {
+    res.clearCookie(ADMIN_COOKIE, cookieOpts(req));
+    res.json({ status: 200 });
   });
 
   const admin = requireToken('admin');
@@ -222,11 +261,12 @@ function createApp(opts = {}) {
   api.get('/config', (req, res) => res.json({ status: 200, result: { dashboard_require_login: requireDashLogin, target_minutes: 120 } }));
   api.get('/health', (req, res) => res.json({ status: 200, message: 'ok', version }));
 
+  app.use(maintenanceGate);
   app.use('/api', api);
 
   const chartJs = path.join(path.dirname(require.resolve('chart.js')), 'chart.umd.min.js');
   app.get('/vendor/chart.umd.min.js', (req, res) => res.sendFile(chartJs));
-  app.use(express.static(path.join(__dirname, '..', 'public')));
+  app.use(express.static(publicDir));
 
   // error handler (JSON)
   // eslint-disable-next-line no-unused-vars
